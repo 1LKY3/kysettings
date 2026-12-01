@@ -22,7 +22,10 @@ import ky_pc_page
 from datetime import datetime, timedelta
 
 __version__ = "0.5.3"
-UPDATE_MANIFEST_URL = "https://kysettings.dustforge.com/latest.json"
+# The old update server (kysettings.dustforge.com) is gone. Its manifest and
+# checksum came from the same host as the code, so anyone holding that address
+# could push an installer. Updates are disabled until releases are signed.
+UPDATE_MANIFEST_URL = None
 
 
 def _version_tuple(value):
@@ -816,6 +819,14 @@ class KySettings(Adw.Application):
         self.update_button.set_sensitive(True)
 
     def on_check_updates(self, _button):
+        if not UPDATE_MANIFEST_URL:
+            dialog = Adw.MessageDialog(transient_for=self.win,
+                heading="In-App Updates Are Off",
+                body="To update, run in a terminal:\n\n"
+                     "cd ~/src/kysettings && git pull && ./install.sh")
+            dialog.add_response("ok", "OK")
+            dialog.present()
+            return
         self.update_button.set_sensitive(False)
         self.update_row.set_subtitle(f"Version {__version__} — checking…")
         threading.Thread(target=self._check_updates_worker, daemon=True).start()

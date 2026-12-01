@@ -33,13 +33,14 @@ The following system packages are installed by `./install.sh` but are **not remo
 
 - `python3` — Python interpreter
 - `python3-gi` — Python GObject Introspection bindings
+- `python3-gi-cairo` — Cairo bindings for GObject (used by the PC tab graphs)
 - `gir1.2-adw-1` — Libadwaita typelib for GTK 4
 - `python3-nautilus` — Nautilus Python bindings (used by the Files extensions)
 - `redsocks` — Transparent TCP proxy redirector (used by PDANet transparent proxy)
 
 To remove them manually if no longer needed:
 ```bash
-sudo apt remove python3-gi gir1.2-adw-1 python3-nautilus redsocks
+sudo apt remove python3-gi python3-gi-cairo gir1.2-adw-1 python3-nautilus redsocks
 ```
 
 ## Features

@@ -19,7 +19,7 @@ if m.group(1) != script:
 DRIFT
 
 # All dependencies — install everything upfront so nothing needs internet later
-ALL_DEPS=(python3 python3-gi gir1.2-adw-1 redsocks xdotool xclip wl-clipboard python3-nautilus)
+ALL_DEPS=(python3 python3-gi python3-gi-cairo gir1.2-adw-1 redsocks xdotool xclip wl-clipboard python3-nautilus)
 MISSING=()
 for pkg in "${ALL_DEPS[@]}"; do
     if ! dpkg -s "$pkg" &>/dev/null; then
