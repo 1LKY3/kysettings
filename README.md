@@ -204,10 +204,12 @@ command line that merely mentions the script, which reported false positives).
 **Keyboard**
 - Keychron Super Key — maps left Super to right Super on the USB Keychron K4
   (05ac:024f), so the Windows key can share the mouse's overview shortcut.
-  Enable when GNOME's overview key is `Super_R`. Uses administrator authentication;
+  Turning it on also sets GNOME's overview key to `Super_R` (otherwise no Super
+  key would open the overview) and remembers the previous value; turning it off
+  puts that back. Uses administrator authentication;
   both on and off apply immediately and persist across reconnects and restarts.
   Detects the existing `/etc/udev/hwdb.d/90-keychron-super.hwdb` fix. Turning it
-  off restores left Super without changing the mouse or GNOME's overview binding.
+  off restores left Super.
   Uninstalling the app keeps this preference; turn it off first to remove the remap.
 - Type Date shortcut (Ctrl+Alt+. inserts current date/time)
 - Speech to Text — install Speech Note (offline, via Flatpak)

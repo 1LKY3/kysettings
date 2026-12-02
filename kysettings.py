@@ -2426,8 +2426,14 @@ class KySettings(Adw.Application):
                 if handler:
                     row.handler_unblock(handler)
             row.set_sensitive(True)
-            row.set_subtitle("Match the mouse’s right Super key on your Keychron K4. "
-                             "Changes apply immediately and require administrator authentication.")
+            overlay = ky_desktop.get(ky_desktop.MUTTER, "overlay-key")
+            if row.get_active() and overlay != "Super_R":
+                row.set_subtitle(f"The Super key is mapped to Super_R, but GNOME’s overview key is "
+                                 f"{overlay}, so no Super key works. Turn this off and on again to fix it.")
+            else:
+                row.set_subtitle("Match the mouse’s right Super key on your Keychron K4. Also sets "
+                                 "GNOME’s overview key to Super_R. Changes apply immediately and "
+                                 "require administrator authentication.")
         except Exception as exc:
             row.set_sensitive(False)
             row.set_subtitle(f"Could not read the Super key setting: {exc}")
@@ -2452,9 +2458,16 @@ class KySettings(Adw.Application):
     def _keychron_super_done(self, process, result):
         try:
             _, stdout, stderr = process.communicate_utf8_finish(result)
+            if process.get_successful():
+                # The remap sends Super_R; GNOME's overview key has to match.
+                try:
+                    ky_desktop.keychron_overlay(self.keychron_super_row.get_active())
+                except Exception as exc:
+                    stderr = f"The key was remapped, but GNOME’s overview key could not be changed: {exc}"
+                    process = None
             self._refresh_keychron_super()
             self._refresh_desktop_status()
-            if not process.get_successful():
+            if process is None or not process.get_successful():
                 self._keychron_super_error(
                     stderr.strip() or "The change was cancelled or could not be applied.")
         except GLib.Error as exc:

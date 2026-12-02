@@ -21,6 +21,8 @@ SHELL = 'org.gnome.shell'
 WORKSPACE = 'workspace-monitor-mvp@ky.local'
 MINIMIZE = 'dash-minimize@ky.local'
 FOCUS = 'ky-focus@ky.local'
+MUTTER = 'org.gnome.mutter'
+OVERLAY_SAVE = CONFIG / 'overlay-key-before-keychron.json'
 SCREENSHOTS = ['<Ctrl><Shift>s', '<Shift><Super>s']
 DATE_COMMAND = 'bash -c \'wl-copy "$(date +"%F %T")"\''
 BASE = [
@@ -303,14 +305,48 @@ def terminal_feature():
     return Feature('LXTerminal', current, lambda: set_to(True), restore, current)
 
 
+def keychron_overlay(enabled):
+    """Keep GNOME's overview key in step with the Keychron remap.
+
+    The remap makes the keyboard's left Super send Super_R (the same key the
+    mouse sends). GNOME's default overview key is Super_L, so with the remap on
+    and the default left alone, no Super key opens the overview. Turning the
+    remap on points the overview key at Super_R and remembers what it was;
+    turning it off puts that back (and leaves it alone if the user changed it
+    to something else in the meantime, or if nothing was remembered)."""
+    if enabled:
+        if get(MUTTER, 'overlay-key') == 'Super_R':
+            return
+        if not OVERLAY_SAVE.exists():
+            atomic(OVERLAY_SAVE, {'overlay-key': capture_key(MUTTER, 'overlay-key')})
+        put(MUTTER, 'overlay-key', 'Super_R')
+    elif OVERLAY_SAVE.exists():
+        if get(MUTTER, 'overlay-key') == 'Super_R':
+            restore_key(MUTTER, 'overlay-key', json.loads(OVERLAY_SAVE.read_text())['overlay-key'])
+        OVERLAY_SAVE.unlink()
+
+
 def keychron_feature():
     def current():
         return run('/usr/bin/python3', helper('keychron-super'), 'status') == 'enabled'
-    def set_to(wanted):
+    def remap(wanted):
         if current() != wanted:
             run('pkexec', '/usr/bin/python3', helper('keychron-super'),
                 'enable' if wanted else 'disable', timeout=120)
-    return Feature('Keychron Super Key', current, lambda: set_to(True), set_to, current)
+    def capture():
+        return {'enabled': current(), 'overlay-key': capture_key(MUTTER, 'overlay-key')}
+    def apply():
+        remap(True)
+        keychron_overlay(True)
+    def restore(old):
+        if not isinstance(old, dict):  # snapshots from before the overview key was managed
+            remap(bool(old))
+            return
+        remap(old['enabled'])
+        restore_key(MUTTER, 'overlay-key', old['overlay-key'])
+        OVERLAY_SAVE.unlink(missing_ok=True)
+    return Feature('Keychron Super Key', capture, apply, restore,
+                   lambda: current() and get(MUTTER, 'overlay-key') == 'Super_R')
 
 
 def bluetooth_feature():
