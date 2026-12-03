@@ -349,6 +349,30 @@ def keychron_feature():
                    lambda: current() and get(MUTTER, 'overlay-key') == 'Super_R')
 
 
+def clear_failed_thumbnails():
+    """Files remembers images it could not thumbnail and never retries them; forget those."""
+    import shutil
+    shutil.rmtree(HOME / '.cache/thumbnails/fail', ignore_errors=True)
+
+
+def file_previews_feature():
+    """Picture thumbnails in Files (Ubuntu 24.04 blocks GNOME's thumbnail sandbox; see scripts/file-previews)."""
+    def state():
+        return run('/usr/bin/python3', helper('file-previews'), 'status')
+    def current():
+        return state() == 'enabled'
+    def set_to(wanted):
+        st = state()
+        if st == 'not-needed' or (st == 'enabled') == wanted:
+            return
+        run('pkexec', '/usr/bin/python3', helper('file-previews'),
+            'enable' if wanted else 'disable', timeout=120)
+        if wanted:
+            clear_failed_thumbnails()
+    return Feature('Picture Previews in Files', current, lambda: set_to(True),
+                   lambda old: set_to(bool(old)), lambda: state() in ('enabled', 'not-needed'))
+
+
 def bluetooth_feature():
     def current():
         info = run('bluetoothctl', 'show')
@@ -467,7 +491,7 @@ def features():
         result.append(setting_feature(schema, 'blur', False))
     result.append(flag_feature('Wayland Focus Off', CONFIG / 'wayland-focus.enabled', False))
     result.append(flag_feature('Auto-delete Screenshots', CONFIG / '.ss_cleanup', True))
-    result += [game_mute_feature(), date_feature(), terminal_feature(), keychron_feature(),
+    result += [game_mute_feature(), date_feature(), terminal_feature(), keychron_feature(), file_previews_feature(),
                bluetooth_feature(), proxy_feature(), transparent_feature(), dpms_feature()]
     def pin():
         values = get(SHELL, 'favorite-apps')

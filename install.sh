@@ -91,6 +91,8 @@ cp scripts/bt-reset ~/.local/bin/bt-reset
 chmod +x ~/.local/bin/bt-reset
 
 cp scripts/keychron-super ~/.local/bin/keychron-super
+cp scripts/file-previews ~/.local/bin/file-previews
+chmod +x ~/.local/bin/file-previews
 chmod +x ~/.local/bin/keychron-super
 
 # Ensure ~/.local/bin is in PATH

@@ -201,6 +201,15 @@ command line that merely mentions the script, which reported false positives).
 - PDANet+ Proxy — sets GNOME system proxy + shell env vars + apt config for WiFi tethering through PDANet+
 - Transparent Proxy (redsocks) — routes ALL TCP traffic through PDANet+ via iptables for apps that ignore system proxy settings
 
+**Files**
+- Picture Previews — Ubuntu 24.04 blocks user namespaces for programs without an AppArmor
+  profile, and its AppArmor release has none for `/usr/bin/bwrap`, the sandbox GNOME makes
+  thumbnails in, so Files shows generic icons for every picture. The toggle installs
+  `/etc/apparmor.d/kysettings-bwrap` (unconfined + `userns`, the same form Ubuntu ships for
+  Chrome and Flatpak) and clears Files' failed-thumbnail cache. Trade-off: any program can use
+  bwrap to create a sandbox. Turning it off removes the profile. Part of Kyle's Desktop. Shows
+  "already work" where the kernel does not restrict user namespaces.
+
 **Keyboard**
 - Keychron Super Key — maps left Super to right Super on the USB Keychron K4
   (05ac:024f), so the Windows key can share the mouse's overview shortcut.

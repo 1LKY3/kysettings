@@ -955,6 +955,69 @@ class KySettings(Adw.Application):
         finally:
             self.release()
 
+    PREVIEWS_SUBTITLE = ("Show thumbnails of pictures in Files. Ubuntu 24.04 blocks the sandbox "
+                         "Files uses to make them; this allows it. Needs administrator authentication.")
+
+    def _previews_helper(self):
+        local = pathlib.Path(__file__).resolve().parent / "scripts" / "file-previews"
+        return str(local if local.exists() else pathlib.Path.home() / ".local/bin/file-previews")
+
+    def _refresh_previews(self):
+        row = self.previews_row
+        try:
+            r = subprocess.run(["/usr/bin/python3", self._previews_helper(), "status"],
+                               capture_output=True, text=True, timeout=10)
+            if r.returncode:
+                raise RuntimeError(r.stderr.strip())
+            st = r.stdout.strip()
+            if self._previews_handler:
+                row.handler_block(self._previews_handler)
+            try:
+                row.set_active(st in ("enabled", "not-needed"))
+            finally:
+                if self._previews_handler:
+                    row.handler_unblock(self._previews_handler)
+            row.set_sensitive(st != "not-needed")
+            row.set_subtitle("Thumbnails already work on this system." if st == "not-needed"
+                             else self.PREVIEWS_SUBTITLE)
+        except Exception as exc:
+            row.set_sensitive(False)
+            row.set_subtitle(f"Could not read the Picture Previews setting: {exc}")
+
+    def on_previews_toggle(self, row, _pspec):
+        if self._initializing:
+            return
+        row.set_sensitive(False)
+        row.set_subtitle("Waiting for administrator authentication…")
+        try:
+            proc = Gio.Subprocess.new(
+                ["pkexec", "/usr/bin/python3", self._previews_helper(),
+                 "enable" if row.get_active() else "disable"],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+        except GLib.Error as exc:
+            self._refresh_previews()
+            self._keychron_super_error(str(exc))
+            return
+        self.hold()
+        proc.communicate_utf8_async(None, None, self._previews_done)
+
+    def _previews_done(self, proc, result):
+        try:
+            _, _, stderr = proc.communicate_utf8_finish(result)
+            if proc.get_successful() and self.previews_row.get_active():
+                ky_desktop.clear_failed_thumbnails()
+            self._refresh_previews()
+            self._refresh_desktop_status()
+            if not proc.get_successful():
+                dialog = Adw.MessageDialog(transient_for=self.win, heading="Picture Previews Change Failed",
+                                           body=stderr.strip() or "The change was cancelled or could not be applied.")
+                dialog.add_response("ok", "OK")
+                dialog.present()
+        except GLib.Error as exc:
+            self._refresh_previews()
+        finally:
+            self.release()
+
     COPY_PATH_SUBTITLE = ("Add Copy Path to Files right-click menus for "
                           "pictures, files, and folders")
 
@@ -1261,6 +1324,13 @@ class KySettings(Adw.Application):
             "notify::active", self.on_copy_path_toggle)
         files_group.add(copy_path_row)
         self._refresh_copy_path()
+
+        previews_row = Adw.SwitchRow(title="Picture Previews")
+        self.previews_row = previews_row
+        self._previews_handler = None
+        self._refresh_previews()
+        self._previews_handler = previews_row.connect("notify::active", self.on_previews_toggle)
+        files_group.add(previews_row)
 
         page.add(files_group)
 

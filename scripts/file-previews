@@ -1,0 +1,100 @@
+#!/usr/bin/python3
+"""Let Files make image thumbnails on Ubuntu 24.04. Run via pkexec for enable/disable.
+
+GNOME makes thumbnails inside a bubblewrap (bwrap) sandbox. Ubuntu 24.04 blocks unprivileged user
+namespaces (kernel.apparmor_restrict_unprivileged_userns = 1) unless an AppArmor profile allows
+them, and its AppArmor release ships no profile for /usr/bin/bwrap, so every thumbnail fails and
+Files shows generic icons. This installs the same kind of profile Ubuntu already ships for Chrome,
+Flatpak and others: unconfined, plus `userns`. Trade-off: any program may then use bwrap to create
+a sandbox (a user namespace), which narrows that one piece of Ubuntu's hardening.
+"""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+PROFILE = Path('/etc/apparmor.d/kysettings-bwrap')
+BODY = """# Managed by KySettings (Display > Files > Picture Previews). Lets GNOME's thumbnail sandbox
+# (bubblewrap) create its user namespace, as Ubuntu's own profiles do for Chrome and Flatpak.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile kysettings-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/kysettings-bwrap>
+}
+"""
+
+
+def needed():
+    """True when the kernel restricts user namespaces (the case this exists for)."""
+    try:
+        return Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns').read_text().strip() == '1'
+    except OSError:
+        return False
+
+
+def enabled():
+    try:
+        content = PROFILE.read_text()
+    except FileNotFoundError:
+        return False
+    if content != BODY:
+        raise RuntimeError(f'{PROFILE} has been changed by hand. It has been left untouched.')
+    return True
+
+
+def write_profile():
+    fd, name = tempfile.mkstemp(prefix='.kysettings-bwrap-', dir=PROFILE.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(BODY)
+            os.fchmod(stream.fileno(), 0o644)
+        os.replace(name, PROFILE)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def parser(*args):
+    subprocess.run(['apparmor_parser', *args], check=True, capture_output=True, text=True, timeout=60)
+
+
+def apply(wanted):
+    was = enabled()          # refuses a hand-edited profile
+    if wanted == was:
+        return
+    if wanted:
+        write_profile()
+        try:
+            parser('-r', str(PROFILE))
+        except Exception:
+            PROFILE.unlink(missing_ok=True)
+            raise
+    else:
+        try:
+            parser('-R', str(PROFILE))
+        except subprocess.CalledProcessError:
+            pass             # not loaded; removing the file is enough
+        PROFILE.unlink(missing_ok=True)
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ('status', 'enable', 'disable'):
+        raise RuntimeError('Usage: file-previews status|enable|disable')
+    if sys.argv[1] == 'status':
+        print('enabled' if enabled() else ('disabled' if needed() else 'not-needed'))
+        return
+    if os.geteuid() != 0:
+        raise RuntimeError('Administrator authentication is required.')
+    apply(sys.argv[1] == 'enable')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        print(getattr(exc, 'stderr', None) or str(exc), file=sys.stderr)
+        sys.exit(1)
