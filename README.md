@@ -230,9 +230,10 @@ pdanet status   # Check current state
 Nothing is tied to one machine's home directory. Two details worth knowing if you
 install this somewhere else:
 
-- **Wallpaper.** The K1/K2 `voidflow-mountains.png` image ships with KySettings
-  and is installed in `~/.local/share/backgrounds`. Kyle's Desktop applies it to
-  both light and dark GNOME backgrounds.
+- **Wallpaper.** `backgrounds/mount-fuji-dusk.jpg` (Mount Fuji at dusk over the lake,
+  village lights, film grain; Kyle's own desktop picture, recovered from K2) ships with
+  KySettings and is installed in `~/.local/share/backgrounds`. Kyle's Desktop applies it
+  to both light and dark GNOME backgrounds.
 - **Missing schemas are skipped, not fatal.** `Gio.Settings.new()` on a schema
   that isn't installed aborts the process — it is a GLib fatal error that no
   `try`/`except` can catch. Every non-stock schema is therefore looked up first,

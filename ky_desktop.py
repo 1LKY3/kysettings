@@ -442,7 +442,7 @@ def dpms_feature():
 
 def features():
     result = [setting_feature(*row) for row in BASE]
-    wallpaper = HOME / '.local/share/backgrounds/voidflow-mountains.png'
+    wallpaper = HOME / '.local/share/backgrounds/mount-fuji-dusk.jpg'
     for key in ['picture-uri', 'picture-uri-dark']:
         f = setting_feature('org.gnome.desktop.background', key, wallpaper.as_uri())
         original = f.apply
@@ -525,7 +525,7 @@ class Preset:
         if self.check_runtime:
             for path, label in [(Path('/usr/bin/lxterminal'), 'LXTerminal'),
                                 (HOME / '.local/bin/game-auto-mute.py', 'Game Auto-Mute helper'),
-                                (HOME / '.local/share/backgrounds/voidflow-mountains.png', 'Kyle desktop wallpaper')]:
+                                (HOME / '.local/share/backgrounds/mount-fuji-dusk.jpg', 'Kyle desktop wallpaper')]:
                 if not path.exists():
                     pending.append(label + ': not installed')
         if not marker:

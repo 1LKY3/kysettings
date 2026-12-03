@@ -86,7 +86,7 @@ rm -f ~/.local/share/applications/com.ky.settings.desktop
 update-desktop-database ~/.local/share/applications/ 2>/dev/null || true
 
 # Remove the wallpaper bundled exclusively for Kyle's Desktop.
-rm -f ~/.local/share/backgrounds/voidflow-mountains.png
+rm -f ~/.local/share/backgrounds/mount-fuji-dusk.jpg ~/.local/share/backgrounds/fuji-san.png ~/.local/share/backgrounds/voidflow-mountains.png
 
 # Remove generated state but preserve user-maintained configuration such as
 # game-mute-markers.txt. A successfully restored desktop snapshot is already

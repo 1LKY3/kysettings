@@ -122,8 +122,8 @@ update-desktop-database ~/.local/share/applications/ 2>/dev/null || true
 
 # Install the portable Kyle's Desktop wallpaper. The app points GNOME at this
 # user-owned path when the preset is enabled, so it works on every machine.
-cp backgrounds/voidflow-mountains.png \
-    ~/.local/share/backgrounds/voidflow-mountains.png
+cp backgrounds/mount-fuji-dusk.jpg \
+    ~/.local/share/backgrounds/mount-fuji-dusk.jpg
 
 echo ""
 echo "Installed successfully!"
