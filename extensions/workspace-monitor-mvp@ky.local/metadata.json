@@ -1,0 +1,15 @@
+{
+  "uuid": "workspace-monitor-mvp@ky.local",
+  "name": "Workspace Monitor",
+  "description": "Ctrl+Alt+Left/Right switches workspaces on one chosen display while the others stay put. Ctrl+Alt+Up/Down picks the display. Managed by Ky Settings > Display > Workspaces.",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.workspace-monitor",
+  "session-modes": ["user", "unlock-dialog"],
+  "version": 2
+}

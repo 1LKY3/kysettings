@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.workspace-monitor" path="/org/gnome/shell/extensions/workspace-monitor/">
+    <key name="cycle-monitors" type="b">
+      <default>false</default>
+      <summary>Ctrl+Alt+Up/Down chooses the display</summary>
+    </key>
+    <key name="all-displays" type="b">
+      <default>false</default>
+      <summary>Switch workspaces on every display together (normal GNOME behavior)</summary>
+    </key>
+    <key name="target-monitor" type="i">
+      <default>-1</default>
+      <summary>Display that Ctrl+Alt+Left/Right switches; -1 means the primary display</summary>
+    </key>
+  </schema>
+</schemalist>

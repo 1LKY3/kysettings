@@ -110,6 +110,9 @@ for ext in extensions/*/; do
     uuid="$(basename "$ext")"
     rm -rf "${HOME:?}/.local/share/gnome-shell/extensions/$uuid"
     cp -r "$ext" ~/.local/share/gnome-shell/extensions/
+    if [ -d "$ext/schemas" ]; then
+        glib-compile-schemas "$HOME/.local/share/gnome-shell/extensions/$uuid/schemas"
+    fi
     echo "Installed extension: $uuid"
 done
 
