@@ -1,0 +1,8 @@
+{
+  "uuid": "ky-notifications@ky.local",
+  "name": "Ky Notifications",
+  "description": "Hides chosen GNOME Shell notifications (for now: Screenshot). Toggled from Ky Settings > Display > Notifications.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "settings-schema": "org.gnome.shell.extensions.ky-notifications",
+  "version": 1
+}

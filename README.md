@@ -338,3 +338,11 @@ are instant (no slide), since GNOME's animation would move every background.
 
 **Automatic Workspaces** and **Workspaces Available** (Display → Workspaces) set
 GNOME's dynamic workspaces or a fixed count (1–36).
+
+## Notifications
+
+Display → Notifications turns off GNOME pop-ups that Settings has no switch for.
+**Screenshot Notifications** off hides "Screenshot captured" (and screencast)
+notifications, via the Ky Notifications extension (`ky-notifications@ky.local`).
+The first time, it takes effect after a logout. New kinds go in the extension's
+`RULES` plus a schema key, with a row here.

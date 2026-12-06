@@ -1149,6 +1149,51 @@ class KySettings(Adw.Application):
         self._refresh_brightness()
         self._refresh_desktop_status()
 
+    NOTIFICATIONS_UUID = "ky-notifications@ky.local"
+
+    def _notif_settings(self):
+        schema_dir = pathlib.Path.home() / f".local/share/gnome-shell/extensions/{self.NOTIFICATIONS_UUID}/schemas"
+        source = Gio.SettingsSchemaSource.new_from_directory(
+            str(schema_dir), Gio.SettingsSchemaSource.get_default(), False)
+        schema = source.lookup("org.gnome.shell.extensions.ky-notifications", False)
+        if schema is None:
+            raise RuntimeError("Ky Notifications is not installed")
+        return Gio.Settings.new_full(schema, None, None)
+
+    def _refresh_notifications(self):
+        row = self.screenshot_notif_row
+        try:
+            shown = self._notif_settings().get_boolean("screenshot")
+        except (GLib.Error, RuntimeError):
+            row.set_sensitive(False)
+            row.set_subtitle("Not installed — run ./install.sh from the kysettings repo")
+            self.notif_pending_row.set_visible(False)
+            return
+        enabled = self._is_extension_enabled(self.NOTIFICATIONS_UUID)
+        row.handler_block(self._screenshot_notif_handler)
+        try:
+            row.set_active(shown or not enabled)
+        finally:
+            row.handler_unblock(self._screenshot_notif_handler)
+        self.notif_pending_row.set_visible(
+            enabled and not shown and not self._is_extension_loaded(self.NOTIFICATIONS_UUID))
+
+    def on_screenshot_notif_toggle(self, row, _pspec):
+        if self._initializing:
+            return
+        try:
+            self._notif_settings().set_boolean("screenshot", row.get_active())
+            Gio.Settings.sync()
+            if not row.get_active():
+                self._set_extension_enabled(self.NOTIFICATIONS_UUID, True)
+        except (GLib.Error, RuntimeError) as exc:
+            dialog = Adw.MessageDialog(transient_for=self.win, heading="Notification Change Failed",
+                                       body=str(exc))
+            dialog.add_response("ok", "OK")
+            dialog.present()
+        self._refresh_notifications()
+        self._refresh_desktop_status()
+
     COPY_PATH_SUBTITLE = ("Add Copy Path to Files right-click menus for "
                           "pictures, files, and folders")
 
@@ -1264,6 +1309,25 @@ class KySettings(Adw.Application):
         self.brightness_pending_row = brightness_pending
         self._refresh_brightness()
         page.add(monitors_group)
+
+        notif_group = Adw.PreferencesGroup()
+        notif_group.set_title("Notifications")
+        notif_group.set_description("Turn off GNOME pop-ups that Settings has no switch for")
+        screenshot_row = Adw.SwitchRow(title="Screenshot Notifications",
+                                       subtitle="Show \u201cScreenshot captured\u201d after taking a screenshot")
+        self.screenshot_notif_row = screenshot_row
+        self._screenshot_notif_handler = screenshot_row.connect("notify::active", self.on_screenshot_notif_toggle)
+        notif_group.add(screenshot_row)
+        notif_pending = Adw.ActionRow(title="Finish Turning Off",
+                                      subtitle="Takes effect at your next login")
+        notif_logout = Gtk.Button(label="Log Out", valign=Gtk.Align.CENTER)
+        notif_logout.add_css_class("destructive-action")
+        notif_logout.connect("clicked", self.on_restart_session)
+        notif_pending.add_suffix(notif_logout)
+        notif_group.add(notif_pending)
+        self.notif_pending_row = notif_pending
+        self._refresh_notifications()
+        page.add(notif_group)
 
         workspace_group = Adw.PreferencesGroup()
         workspace_group.set_title("Workspaces")

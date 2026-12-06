@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.ky-notifications" path="/org/gnome/shell/extensions/ky-notifications/">
+    <key name="screenshot" type="b">
+      <default>true</default>
+      <summary>Show GNOME's "Screenshot captured" (and screencast) notifications</summary>
+    </key>
+  </schema>
+</schemalist>
