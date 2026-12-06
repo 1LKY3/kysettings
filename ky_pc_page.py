@@ -309,6 +309,50 @@ def value_row(title, subtitle="", rgb=None):
     return row, label
 
 
+SECTIONS_FILE = pathlib.Path.home() / ".config/kysettings/pc-sections.json"
+
+
+def load_sections():
+    try:
+        return json.loads(SECTIONS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def collapsible(group, key, state, only=None, default=False):
+    """Give a titled group a drop-down arrow that shows or hides its contents (or just the
+    widgets in `only`). Open/closed is remembered in pc-sections.json."""
+    button = Gtk.ToggleButton(icon_name="pan-end-symbolic", valign=Gtk.Align.CENTER)
+    button.add_css_class("flat"); button.set_tooltip_text("Show or hide")
+
+    def targets():
+        if only:
+            return only
+        box = group.get_first_child()          # AdwPreferencesGroup: header, then the contents
+        header, widgets = box.get_first_child(), []
+        child = header.get_next_sibling() if header else None
+        while child:
+            widgets.append(child); child = child.get_next_sibling()
+        return widgets
+
+    def sync(*_):
+        open_ = button.get_active()
+        button.set_icon_name("pan-down-symbolic" if open_ else "pan-end-symbolic")
+        for w in targets():
+            w.set_visible(open_)
+        if state.get(key, default) != open_:
+            state[key] = open_
+            try:
+                SECTIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                SECTIONS_FILE.write_text(json.dumps(state))
+            except OSError:
+                pass
+    button.set_active(state.get(key, default))
+    button.connect("toggled", sync)
+    group.set_header_suffix(button)
+    GLib.idle_add(lambda: sync() and False)
+
+
 class PCPage:
     def __init__(self, stack):
         self.stack = stack
@@ -326,6 +370,7 @@ class PCPage:
         load_css()
         self.status = None
         self._loading = False
+        self.sections = load_sections()
         self._build()
         self.refresh_status()
         # First sample after a full second, so the first CPU reading isn't a blip.
@@ -365,7 +410,8 @@ class PCPage:
 
         g = self.where_group = self._group("Where Your Memory Is", "Everything the PC is holding right now")
         self.bar = MemoryBar(); g.add(self.bar)
-        g = self._group("")
+        g = self._group("Memory Details")
+        collapsible(g, "memory-details", self.sections)
         self.rows = {}
         for key, title, sub, rgb in (
                 ("programs", "Programs in RAM", "Memory apps are actively holding", RAM_C),
@@ -386,6 +432,7 @@ class PCPage:
         g.add(legend)
 
         g = self._group("Compressed RAM (zram)")
+        collapsible(g, "zram", self.sections)
         self.zram_rows = {}
         for key, title, sub in (("stored", "Stored", "Memory placed in zram"),
                                 ("uses", "Real RAM it uses", "What that takes on the sticks"),
@@ -395,6 +442,7 @@ class PCPage:
             row, label = value_row(title, sub); self.zram_rows[key] = (row, label); g.add(row)
 
         self.swap_group = self._group("Swap Areas", "Used in priority order, highest first")
+        collapsible(self.swap_group, "swap-areas", self.sections)
         self.swap_rows = {}
 
         self.column = self.right
@@ -412,7 +460,9 @@ class PCPage:
             label = Gtk.Label(xalign=0); label.add_css_class("numeric"); box.append(label)
             flow.append(box); self.core_labels.append(label)
         g.add(flow)
-        g = self._group("")
+        collapsible(g, "cpu-cores", self.sections, only=[flow])
+        g = self._group("CPU Details")
+        collapsible(g, "cpu-details", self.sections)
         self.cpu_rows = {}
         for key, title, sub in (("total", "Total", "All 16 threads together"), ("temp", "Temperature", "CPU package"),
                                 ("load", "Load average", "1, 5 and 15 minutes")):
@@ -420,7 +470,8 @@ class PCPage:
 
         g = self.net_group = self._group("Network History")
         self.net_graph = Graph(percent=False, fill_first=True); g.add(self.net_graph)
-        g = self._group("")
+        g = self._group("Network Details")
+        collapsible(g, "network-details", self.sections)
         self.net_rows = {}
         for key, title, rgb in (("rx", "Receiving", RX_C), ("tx", "Sending", TX_C)):
             row, label = value_row(title, "", rgb); self.net_rows[key] = (row, label); g.add(row)
@@ -466,7 +517,8 @@ class PCPage:
             box = Gtk.Box(spacing=6); box.append(swatch(rgb))
             label = Gtk.Label(xalign=0); box.append(label); legend.append(box); self.gpu_legend[key] = (name, label)
         self.gpu_group.add(legend)
-        g = self._group("")
+        g = self._group("GPU Details")
+        collapsible(g, "gpu-details", self.sections)
         self.gpu_rows = {}
         for key, title, sub in (("temp", "Temperature", ""), ("fan", "Fan", ""), ("clocks", "Clocks", "Core and memory"),
                                 ("spill", "Spilled into system RAM", "Video memory that didn't fit on the card. Slower, but it keeps things running"),
@@ -475,6 +527,7 @@ class PCPage:
 
         self.vram_group = self._group("Video Memory by App",
                                       "What each program holds on the card. When the card fills up, the overflow moves to system RAM: things slow down, but keep running.")
+        collapsible(self.vram_group, "vram-apps", self.sections)
         self.vram_warning = Adw.ActionRow(title="Video memory is nearly full",
                                           subtitle="Expect stutter. Closing a game or AI model frees it up.")
         self.vram_warning.add_css_class("error"); self.vram_warning.set_visible(False); self.vram_group.add(self.vram_warning)
@@ -483,6 +536,7 @@ class PCPage:
 
         g = self._group("Tune GPU", "Settings the driver manages itself. Heat protection always stays on, and there is no overclocking. "
                                     "Asks for your password; nothing changes until you press Apply.")
+        collapsible(g, "tune-gpu", self.sections)
         self.level_row = Adw.ComboRow(title="Performance")
         self.level_row.set_model(Gtk.StringList.new([LEVEL_TEXT[k][0] for k in ("auto", "low", "high")]))
         self.level_row.connect("notify::selected", self._gpu_changed); g.add(self.level_row)
@@ -660,6 +714,7 @@ class PCPage:
     # ------------------------------------------------------------ tuning controls
     def _build_tune(self):
         g = self._group("Tune", "Every change is checked for safety first and asks for your password. Nothing changes until you press Apply.")
+        collapsible(g, "tune", self.sections)
         self.eager_row = Adw.SpinRow.new_with_range(10, 180, 10)
         self.eager_row.set_title("Swap eagerness (swappiness)")
         self.eager_row.connect("notify::value", self._changed)
@@ -688,6 +743,7 @@ class PCPage:
         self.install_row.add_suffix(button); self.install_row.set_visible(False); g.add(self.install_row)
 
         g = self._group("Quick Actions")
+        collapsible(g, "quick-actions", self.sections)
         row = Adw.ActionRow(title="Free up file cache",
                             subtitle="Drops cached copies of files to show more free RAM right away. Safe; it refills as files are read again.")
         b = Gtk.Button(label="Free up", valign=Gtk.Align.CENTER); b.connect("clicked", lambda *_: self._run(["free-cache"]))
