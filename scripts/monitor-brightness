@@ -1,0 +1,97 @@
+#!/usr/bin/python3
+"""Get external monitors ready for the Monitor Brightness slider. Run via pkexec for setup.
+
+Desktop monitors take brightness commands over DDC/CI, an I2C link inside the video cable. The
+slider (extension ky-brightness@ky.local) talks to it with ddcutil. Setup installs ddcutil, whose
+udev rule gives the person at the screen access to the graphics card's I2C buses (uaccess, as for
+webcams and sound cards), makes sure the kernel's i2c-dev interface loads at boot, and re-applies
+the udev rules so access works without a reboot.
+
+status (no root needed) prints one of:
+  ready        ddcutil is installed and this user can reach a monitor bus
+  needs-setup  run `setup` as root
+  unsupported  no apt-get here; install ddcutil with the system's package manager
+"""
+
+import glob
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+MODULES_CONF = Path('/etc/modules-load.d/kysettings-i2c.conf')
+
+
+def run(*args, timeout=60):
+    subprocess.run(args, check=True, capture_output=True, text=True, timeout=timeout)
+
+
+def i2c_dev_builtin():
+    release = os.uname().release
+    try:
+        return 'i2c-dev.ko' in Path(f'/lib/modules/{release}/modules.builtin').read_text()
+    except OSError:
+        return False
+
+
+def i2c_dev_loads_at_boot():
+    if i2c_dev_builtin():
+        return True
+    for conf in glob.glob('/etc/modules-load.d/*.conf') + glob.glob('/usr/lib/modules-load.d/*.conf') \
+            + ['/etc/modules']:
+        try:
+            lines = Path(conf).read_text().split('\n')
+        except OSError:
+            continue
+        if any(line.strip().replace('-', '_') == 'i2c_dev' for line in lines):
+            return True
+    return False
+
+
+def bus_reachable():
+    return any(os.access(dev, os.R_OK | os.W_OK) for dev in glob.glob('/dev/i2c-*'))
+
+
+def status():
+    if shutil.which('ddcutil') and bus_reachable():
+        return 'ready'
+    if not shutil.which('ddcutil') and not shutil.which('apt-get'):
+        return 'unsupported'
+    return 'needs-setup'
+
+
+def setup():
+    if not shutil.which('ddcutil'):
+        if not shutil.which('apt-get'):
+            raise RuntimeError('No apt-get here. Install ddcutil with your package manager.')
+        env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+        subprocess.run(['apt-get', '-o', 'DPkg::Lock::Timeout=120', 'install', '-y', 'ddcutil'],
+                       check=True, capture_output=True, text=True, timeout=600, env=env)
+    if not i2c_dev_loads_at_boot():
+        MODULES_CONF.write_text('# Managed by KySettings (Display > Monitors > Brightness Slider).\ni2c-dev\n')
+        MODULES_CONF.chmod(0o644)
+    if not glob.glob('/dev/i2c-*'):
+        run('modprobe', 'i2c-dev')
+    run('udevadm', 'control', '--reload')
+    run('udevadm', 'trigger', '--action=change', '--subsystem-match=i2c-dev')
+    run('udevadm', 'settle', timeout=30)
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ('status', 'setup'):
+        raise RuntimeError('Usage: monitor-brightness status|setup')
+    if sys.argv[1] == 'status':
+        print(status())
+        return
+    if os.geteuid() != 0:
+        raise RuntimeError('Administrator authentication is required.')
+    setup()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        print(getattr(exc, 'stderr', None) or str(exc), file=sys.stderr)
+        sys.exit(1)

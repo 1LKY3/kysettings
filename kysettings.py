@@ -1018,6 +1018,119 @@ class KySettings(Adw.Application):
         finally:
             self.release()
 
+    BRIGHTNESS_UUID = "ky-brightness@ky.local"
+    BRIGHTNESS_SUBTITLE = ("Add a slider for your monitors' brightness to the top-right menu. It changes "
+                           "the monitors themselves (DDC/CI); the arrow sets each monitor separately.")
+
+    def _brightness_helper(self):
+        local = pathlib.Path(__file__).resolve().parent / "scripts" / "monitor-brightness"
+        return str(local if local.exists() else pathlib.Path.home() / ".local/bin/monitor-brightness")
+
+    def _brightness_status(self):
+        r = subprocess.run(["/usr/bin/python3", self._brightness_helper(), "status"],
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip() or "status check failed")
+        return r.stdout.strip()
+
+    def _refresh_brightness(self):
+        row = self.brightness_row
+        enabled = self._is_extension_enabled(self.BRIGHTNESS_UUID)
+        row.handler_block(self._brightness_handler)
+        try:
+            row.set_active(enabled)
+        finally:
+            row.handler_unblock(self._brightness_handler)
+        pending = False
+        if not self._is_extension_installed(self.BRIGHTNESS_UUID):
+            row.set_sensitive(False)
+            row.set_subtitle("Not installed — run ./install.sh from the kysettings repo")
+        else:
+            row.set_sensitive(True)
+            try:
+                st = self._brightness_status()
+            except Exception as exc:
+                st = None
+                row.set_subtitle(f"Could not check monitor access: {exc}")
+            if st is not None:
+                pending = enabled and not self._is_extension_loaded(self.BRIGHTNESS_UUID)
+                if enabled and st != "ready":
+                    row.set_subtitle("Monitor access is not set up. Switch off and on again to set it up.")
+                elif pending:
+                    row.set_subtitle("Log out and back in to load the slider")
+                else:
+                    row.set_subtitle(self.BRIGHTNESS_SUBTITLE)
+        self.brightness_pending_row.set_visible(pending)
+
+    def _brightness_error(self, body):
+        dialog = Adw.MessageDialog(transient_for=self.win, heading="Brightness Slider Change Failed",
+                                   body=body)
+        dialog.add_response("ok", "OK")
+        dialog.present()
+
+    def on_brightness_toggle(self, row, _pspec):
+        if self._initializing:
+            return
+        if not row.get_active():
+            self._set_extension_enabled(self.BRIGHTNESS_UUID, False)
+            self._refresh_brightness()
+            self._refresh_desktop_status()
+            return
+        try:
+            st = self._brightness_status()
+        except Exception as exc:
+            self._refresh_brightness()
+            self._brightness_error(str(exc))
+            return
+        if st == "ready":
+            self._brightness_enable()
+            return
+        if st == "unsupported":
+            self._refresh_brightness()
+            self._brightness_error("This system has no apt-get. Install ddcutil with its package "
+                                   "manager, then switch the slider on again.")
+            return
+        row.set_sensitive(False)
+        row.set_subtitle("Installing monitor control (ddcutil); waiting for administrator authentication…")
+        try:
+            proc = Gio.Subprocess.new(
+                ["pkexec", "/usr/bin/python3", self._brightness_helper(), "setup"],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+        except GLib.Error as exc:
+            self._refresh_brightness()
+            self._brightness_error(str(exc))
+            return
+        self.hold()
+        proc.communicate_utf8_async(None, None, self._brightness_setup_done)
+
+    def _brightness_setup_done(self, proc, result):
+        try:
+            try:
+                _, _, stderr = proc.communicate_utf8_finish(result)
+                ok = proc.get_successful()
+            except GLib.Error as exc:
+                ok, stderr = False, str(exc)
+            if ok:
+                try:
+                    st = self._brightness_status()
+                except Exception as exc:
+                    st = str(exc)
+                if st == "ready":
+                    self._brightness_enable()
+                    return
+                stderr = ("ddcutil is installed, but this account still cannot reach the monitors "
+                          "(no readable /dev/i2c-* bus). Log out and back in, then switch it on again.")
+            self._refresh_brightness()
+            self._brightness_error(stderr.strip() or "The setup was cancelled or could not be completed.")
+        finally:
+            self.release()
+
+    def _brightness_enable(self):
+        if not self._set_extension_enabled(self.BRIGHTNESS_UUID, True):
+            self._brightness_error("Could not enable the Monitor Brightness extension.")
+        self._refresh_brightness()
+        self._refresh_desktop_status()
+
     COPY_PATH_SUBTITLE = ("Add Copy Path to Files right-click menus for "
                           "pictures, files, and folders")
 
@@ -1114,6 +1227,25 @@ class KySettings(Adw.Application):
         desktop_group.add(logout_row)
 
         page.add(desktop_group)
+
+        monitors_group = Adw.PreferencesGroup()
+        monitors_group.set_title("Monitors")
+        brightness_row = Adw.SwitchRow(title="Brightness Slider")
+        self.brightness_row = brightness_row
+        self._brightness_handler = brightness_row.connect("notify::active", self.on_brightness_toggle)
+        monitors_group.add(brightness_row)
+        # Only shown while the switch is on but the shell has not loaded the
+        # extension yet (Wayland loads new extensions at login).
+        brightness_pending = Adw.ActionRow(title="Finish Enabling",
+                                           subtitle="The slider loads at your next login")
+        brightness_logout = Gtk.Button(label="Log Out", valign=Gtk.Align.CENTER)
+        brightness_logout.add_css_class("destructive-action")
+        brightness_logout.connect("clicked", self.on_restart_session)
+        brightness_pending.add_suffix(brightness_logout)
+        monitors_group.add(brightness_pending)
+        self.brightness_pending_row = brightness_pending
+        self._refresh_brightness()
+        page.add(monitors_group)
 
         workspace_group = Adw.PreferencesGroup()
         workspace_group.set_title("Workspaces")

@@ -373,6 +373,22 @@ def file_previews_feature():
                    lambda old: set_to(bool(old)), lambda: state() in ('enabled', 'not-needed'))
 
 
+BRIGHTNESS = 'ky-brightness@ky.local'
+
+
+def brightness_feature():
+    """Monitor brightness slider in Quick Settings (extension + ddcutil; see scripts/monitor-brightness)."""
+    ext = extension_feature(BRIGHTNESS, True)
+    def ready():
+        return run('/usr/bin/python3', helper('monitor-brightness'), 'status') == 'ready'
+    def apply():
+        if not ready():
+            run('pkexec', '/usr/bin/python3', helper('monitor-brightness'), 'setup', timeout=900)
+        ext.apply()
+    return Feature('Monitor Brightness Slider', ext.capture, apply, ext.restore,
+                   lambda: ext.matches() and ready())
+
+
 def bluetooth_feature():
     def current():
         info = run('bluetoothctl', 'show')
@@ -491,7 +507,7 @@ def features():
         result.append(setting_feature(schema, 'blur', False))
     result.append(flag_feature('Wayland Focus Off', CONFIG / 'wayland-focus.enabled', False))
     result.append(flag_feature('Auto-delete Screenshots', CONFIG / '.ss_cleanup', True))
-    result += [game_mute_feature(), date_feature(), terminal_feature(), keychron_feature(), file_previews_feature(),
+    result += [game_mute_feature(), date_feature(), terminal_feature(), keychron_feature(), file_previews_feature(), brightness_feature(),
                bluetooth_feature(), proxy_feature(), transparent_feature(), dpms_feature()]
     def pin():
         values = get(SHELL, 'favorite-apps')

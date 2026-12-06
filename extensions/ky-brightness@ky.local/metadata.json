@@ -1,0 +1,14 @@
+{
+  "uuid": "ky-brightness@ky.local",
+  "name": "Monitor Brightness",
+  "description": "Adds a brightness slider for external monitors (DDC/CI, via ddcutil) to Quick Settings. The arrow opens one slider per monitor. Toggled from Ky Settings > Display > Monitors.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "version": 1
+}

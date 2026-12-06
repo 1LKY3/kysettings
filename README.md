@@ -201,6 +201,18 @@ command line that merely mentions the script, which reported false positives).
 - PDANet+ Proxy — sets GNOME system proxy + shell env vars + apt config for WiFi tethering through PDANet+
 - Transparent Proxy (redsocks) — routes ALL TCP traffic through PDANet+ via iptables for apps that ignore system proxy settings
 
+**Monitors**
+- Brightness Slider — adds a brightness slider to the top-right menu (Quick Settings), under
+  the volume slider, for external monitors. GNOME's own brightness slider only drives laptop
+  backlights; desktop monitors take brightness over DDC/CI, so the extension
+  (`ky-brightness@ky.local`) runs `ddcutil setvcp 10`. The main slider sets every monitor; with
+  more than one, the arrow opens a slider per monitor. Values are re-read each time the menu
+  opens, so changes made with the monitors' own buttons show up. The first switch-on installs
+  ddcutil (`scripts/monitor-brightness setup`, via pkexec): its udev rule gives the person at the
+  screen access to the graphics card's I2C buses. Monitors with DDC/CI turned off in their own
+  menu do not appear. Like other new extensions, it loads at the next login. Part of Kyle's
+  Desktop.
+
 **Files**
 - Picture Previews — Ubuntu 24.04 blocks user namespaces for programs without an AppArmor
   profile, and its AppArmor release has none for `/usr/bin/bwrap`, the sandbox GNOME makes
