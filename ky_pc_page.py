@@ -17,6 +17,8 @@ import ky_stats as stats
 
 PC_CSS = b"""
 .pc-hero { border-radius: 18px; }  /* grain and gradient come from the KySettings theme */
+.section-toggle { padding: 4px 6px; margin-left: -6px; font-weight: normal; }
+.section-toggle label.heading { font-weight: bold; }
 .pc-kicker { font-size: 11px; font-weight: 800; letter-spacing: 3px; color: #E8B877; }
 .pc-hero-free { font-size: 17px; font-weight: 700; }
 .pc-hero-value { font-size: 46px; font-weight: 900; letter-spacing: -1px; color: #F1EDE4; }
@@ -320,28 +322,34 @@ def load_sections():
 
 
 def collapsible(group, key, state, only=None, default=False):
-    """Give a titled group a drop-down arrow that shows or hides its contents (or just the
-    widgets in `only`). Open/closed is remembered in pc-sections.json."""
-    button = Gtk.ToggleButton(icon_name="pan-end-symbolic", valign=Gtk.Align.CENTER)
-    button.add_css_class("flat"); button.set_tooltip_text("Show or hide")
+    """Make a titled group's whole title bar a drop-down: an arrow on the left, click anywhere
+    on it to show or hide its contents (or just the widgets in `only`). Open/closed is
+    remembered in pc-sections.json."""
+    title, description = group.get_title(), group.get_description()
+    group.set_title(""); group.set_description(None)
+    arrow = Gtk.Image(icon_name="pan-end-symbolic")
+    text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+    heading = Gtk.Label(label=title, xalign=0); heading.add_css_class("heading"); text.append(heading)
+    desc = Gtk.Label(label=description or "", xalign=0, wrap=True); desc.add_css_class("dim-label")
+    text.append(desc)
+    row = Gtk.Box(spacing=8, hexpand=True, halign=Gtk.Align.FILL); row.append(arrow); row.append(text)
+    button = Gtk.ToggleButton(child=row, hexpand=True, halign=Gtk.Align.FILL)
+    button.add_css_class("flat"); button.add_css_class("section-toggle")
 
     def targets():
         if only:
             return only
-        box = group.get_first_child()          # AdwPreferencesGroup: header, then the contents
-        header, widgets = box.get_first_child(), []
-        child = header.get_next_sibling() if header else None
+        widgets, child = [], button.get_next_sibling()
         while child:
             widgets.append(child); child = child.get_next_sibling()
         return widgets
 
     def sync(*_):
         open_ = button.get_active()
-        button.set_icon_name("pan-down-symbolic" if open_ else "pan-end-symbolic")
+        arrow.set_from_icon_name("pan-down-symbolic" if open_ else "pan-end-symbolic")
         for w in targets():
             w.set_visible(open_)
-        if not only:       # a closed section is just its title; the description returns when opened
-            group.set_description(description if open_ else None)
+        desc.set_visible(bool(description) and (open_ or bool(only)))
         if state.get(key, default) != open_:
             state[key] = open_
             try:
@@ -349,10 +357,11 @@ def collapsible(group, key, state, only=None, default=False):
                 SECTIONS_FILE.write_text(json.dumps(state))
             except OSError:
                 pass
-    description = group.get_description()
     button.set_active(state.get(key, default))
     button.connect("toggled", sync)
-    group.set_header_suffix(button)
+    # The group's own header is empty now; the toggle goes right after it, full width.
+    box = group.get_first_child()
+    box.insert_child_after(button, box.get_first_child())
     GLib.idle_add(lambda: sync() and False)
 
 
