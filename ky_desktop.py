@@ -44,6 +44,8 @@ BASE = [
  ('org.gnome.settings-daemon.plugins.power', 'idle-dim', False),
  ('org.gnome.shell.extensions.workspace-monitor', 'cycle-monitors', True),
  ('org.gnome.shell.extensions.workspace-monitor', 'all-displays', False),
+ ('org.gnome.mutter', 'dynamic-workspaces', True),
+ ('org.gnome.desktop.wm.preferences', 'num-workspaces', 4),
 ]
 
 
