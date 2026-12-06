@@ -625,11 +625,12 @@ class KySettings(Adw.Application):
         self.win.connect("close-request", self.on_window_close)
         self.win.add_css_class("mountain-theme")
 
-        # Main layout
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        # Main layout: header on top; the page tabs move to a bar at the bottom
+        # when the window is narrow (half or quarter screen).
+        box = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.add_css_class("mountain-header")
-        box.append(header)
+        box.add_top_bar(header)
 
         # Stack for multiple pages
         self.stack = Adw.ViewStack()
@@ -650,9 +651,24 @@ class KySettings(Adw.Application):
         switcher.set_stack(self.stack)
         switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
         header.set_title_widget(switcher)
+        switcher_bar = Adw.ViewSwitcherBar()
+        switcher_bar.set_stack(self.stack)
+        box.add_bottom_bar(switcher_bar)
 
-        box.append(self.stack)
+        box.set_content(self.stack)
         self.win.set_content(box)
+        self.win.set_size_request(540, 400)
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 720sp"))
+        narrow.add_setter(switcher, "visible", False)
+        narrow.add_setter(switcher_bar, "reveal", True)
+        self.win.add_breakpoint(narrow)
+        # The PC page's two columns stack into one at half-screen width and below.
+        pc_columns = getattr(getattr(self, "pc_page", None), "columns", None)
+        if pc_columns is not None:
+            stacked = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1100sp"))
+            stacked.add_setter(pc_columns, "orientation", Gtk.Orientation.VERTICAL)
+            stacked.add_setter(pc_columns, "homogeneous", False)
+            self.win.add_breakpoint(stacked)
         self._wire_desktop_refresh()
         self.win.connect("notify::is-active", self._queue_desktop_refresh)
         # Open on a given tab (KYSETTINGS_PAGE=pc), maximized if asked; used when

@@ -316,7 +316,7 @@ class PCPage:
         # Two columns: everything about RAM on the left (the star); GPU, then CPU and network on the right.
         self.page = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
         clamp = Adw.Clamp(maximum_size=1500, tightening_threshold=1200)
-        columns = Gtk.Box(spacing=28, homogeneous=True)
+        self.columns = columns = Gtk.Box(spacing=28, homogeneous=True)
         columns.set_margin_top(24); columns.set_margin_bottom(24); columns.set_margin_start(24); columns.set_margin_end(24)
         self.left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         self.right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
