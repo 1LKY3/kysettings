@@ -340,6 +340,8 @@ def collapsible(group, key, state, only=None, default=False):
         button.set_icon_name("pan-down-symbolic" if open_ else "pan-end-symbolic")
         for w in targets():
             w.set_visible(open_)
+        if not only:       # a closed section is just its title; the description returns when opened
+            group.set_description(description if open_ else None)
         if state.get(key, default) != open_:
             state[key] = open_
             try:
@@ -347,6 +349,7 @@ def collapsible(group, key, state, only=None, default=False):
                 SECTIONS_FILE.write_text(json.dumps(state))
             except OSError:
                 pass
+    description = group.get_description()
     button.set_active(state.get(key, default))
     button.connect("toggled", sync)
     group.set_header_suffix(button)
@@ -410,7 +413,7 @@ class PCPage:
 
         g = self.where_group = self._group("Where Your Memory Is", "Everything the PC is holding right now")
         self.bar = MemoryBar(); g.add(self.bar)
-        g = self._group("Memory Details")
+        g = self.memdetail_group = self._group("Memory Details")
         collapsible(g, "memory-details", self.sections)
         self.rows = {}
         for key, title, sub, rgb in (
@@ -431,7 +434,7 @@ class PCPage:
             label = Gtk.Label(xalign=0); box.append(label); legend.append(box); self.mem_legend[key] = (name, label)
         g.add(legend)
 
-        g = self._group("Compressed RAM (zram)")
+        g = self.zram_group = self._group("Compressed RAM (zram)")
         collapsible(g, "zram", self.sections)
         self.zram_rows = {}
         for key, title, sub in (("stored", "Stored", "Memory placed in zram"),
@@ -461,7 +464,7 @@ class PCPage:
             flow.append(box); self.core_labels.append(label)
         g.add(flow)
         collapsible(g, "cpu-cores", self.sections, only=[flow])
-        g = self._group("CPU Details")
+        g = self.cpudetail_group = self._group("CPU Details")
         collapsible(g, "cpu-details", self.sections)
         self.cpu_rows = {}
         for key, title, sub in (("total", "Total", "All 16 threads together"), ("temp", "Temperature", "CPU package"),
@@ -470,7 +473,7 @@ class PCPage:
 
         g = self.net_group = self._group("Network History")
         self.net_graph = Graph(percent=False, fill_first=True); g.add(self.net_graph)
-        g = self._group("Network Details")
+        g = self.netdetail_group = self._group("Network Details")
         collapsible(g, "network-details", self.sections)
         self.net_rows = {}
         for key, title, rgb in (("rx", "Receiving", RX_C), ("tx", "Sending", TX_C)):
@@ -484,28 +487,41 @@ class PCPage:
         if compact == bool(getattr(self, "_dash", None)):
             return
         gpu = getattr(self, "gpu_group", None)
-        cells = [(self.cpu_group, 0, 0, 1 if gpu else 2), (gpu, 1, 0, 1),
-                 (self.hero_group, 0, 1, 1), (self.mem_group, 1, 1, 1),
-                 (self.where_group, 0, 2, 1), (self.net_group, 1, 2, 1)]
-        cells = [c for c in cells if c[0] is not None]
+        a = lambda name: getattr(self, name, None)
+        # Each graph is followed by its own drop-down sections.
+        left = [self.cpu_group, self.cpudetail_group, self.hero_group, self.tune_group, self.quick_group,
+                self.where_group, self.memdetail_group]
+        right = [gpu, a("gpudetail_group"), a("vram_group"), a("tunegpu_group"),
+                 self.mem_group, self.zram_group, self.swap_group, self.net_group, self.netdetail_group]
+        if not gpu:      # balance: memory history moves left when there is no GPU column
+            left += [self.mem_group, self.zram_group, self.swap_group]
+            right = [self.net_group, self.netdetail_group]
+        layout = [[w for w in col if w is not None] for col in (left, right)]
+        moved = set(layout[0] + layout[1])
         graphs = [g for g in (self.cpu_graph, getattr(self, "gpu_graph", None), self.mem_graph, self.net_graph) if g]
         if compact:
-            self._homes = [(w, w.get_parent(), w.get_prev_sibling()) for w, *_ in cells]
+            self._homes = []
+            for parent in (self.left, self.right):      # original order, so restoring is safe
+                child = parent.get_first_child()
+                while child:
+                    if child in moved:
+                        self._homes.append((child, parent, child.get_prev_sibling()))
+                    child = child.get_next_sibling()
             self._heights = [(g, g.get_content_height()) for g in graphs]
             # Two independent columns (not grid rows), so a tall card never leaves a gap beside it.
             dash = Gtk.Box(spacing=24, homogeneous=True)
             cols = [Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14) for _ in range(2)]
             for c in cols:
                 dash.append(c)
-            for w, col, row, span in cells:
-                w.get_parent().remove(w)
-                (cols[0] if span == 2 or col == 0 else cols[1]).append(w)
+            for c, ws in zip(cols, layout):
+                for w in ws:
+                    w.get_parent().remove(w); c.append(w)
             for g in graphs:
                 g.set_content_height(120)
             self._spacing = self.columns.get_spacing(); self.columns.set_spacing(14)
             self.columns.prepend(dash); self._dash = dash
         else:
-            for w, *_ in cells:
+            for w, *_ in self._homes:
                 w.get_parent().remove(w)
             self.columns.set_spacing(self._spacing)
             for w, parent, prev in self._homes:      # in build order, so each sibling is back first
@@ -524,7 +540,7 @@ class PCPage:
             box = Gtk.Box(spacing=6); box.append(swatch(rgb))
             label = Gtk.Label(xalign=0); box.append(label); legend.append(box); self.gpu_legend[key] = (name, label)
         self.gpu_group.add(legend)
-        g = self._group("GPU Details")
+        g = self.gpudetail_group = self._group("GPU Details")
         collapsible(g, "gpu-details", self.sections)
         self.gpu_rows = {}
         for key, title, sub in (("temp", "Temperature", ""), ("fan", "Fan", ""), ("clocks", "Clocks", "Core and memory"),
@@ -541,7 +557,7 @@ class PCPage:
         self.vram_rows = []
         self._apps_busy = False; self._apps_due = 0
 
-        g = self._group("Tune GPU", "Settings the driver manages itself. Heat protection always stays on, and there is no overclocking. "
+        g = self.tunegpu_group = self._group("Tune GPU", "Settings the driver manages itself. Heat protection always stays on, and there is no overclocking. "
                                     "Asks for your password; nothing changes until you press Apply.")
         collapsible(g, "tune-gpu", self.sections)
         self.level_row = Adw.ComboRow(title="Performance")
@@ -720,7 +736,7 @@ class PCPage:
 
     # ------------------------------------------------------------ tuning controls
     def _build_tune(self):
-        g = self._group("Tune", "Every change is checked for safety first and asks for your password. Nothing changes until you press Apply.")
+        g = self.tune_group = self._group("Tune", "Every change is checked for safety first and asks for your password. Nothing changes until you press Apply.")
         collapsible(g, "tune", self.sections)
         self.eager_row = Adw.SpinRow.new_with_range(10, 180, 10)
         self.eager_row.set_title("Swap eagerness (swappiness)")
@@ -749,7 +765,7 @@ class PCPage:
         button = Gtk.Button(label="Install", valign=Gtk.Align.CENTER); button.connect("clicked", self._install_zram)
         self.install_row.add_suffix(button); self.install_row.set_visible(False); g.add(self.install_row)
 
-        g = self._group("Quick Actions")
+        g = self.quick_group = self._group("Quick Actions")
         collapsible(g, "quick-actions", self.sections)
         row = Adw.ActionRow(title="Free up file cache",
                             subtitle="Drops cached copies of files to show more free RAM right away. Safe; it refills as files are read again.")
