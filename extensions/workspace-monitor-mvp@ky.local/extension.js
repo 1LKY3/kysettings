@@ -7,6 +7,8 @@
  * had parked on the destination workspace are swapped onto the one being left,
  * so nothing unexpected appears on them either.
  *
+ * Super+Alt+Left/Right still switches every display together.
+ *
  * Ctrl+Alt+Up/Down (when "cycle-monitors" is on) chooses the display. With
  * "all-displays" on, every override is removed and GNOME behaves normally.
  *
@@ -113,6 +115,11 @@ export default class WorkspaceMonitor extends Extension {
     }
 
     _onSwitch(display, window, binding) {
+        // Super+Alt+Left/Right keeps GNOME's switch of every display at once.
+        if (binding.get_mask() & Meta.VirtualModifier.SUPER_MASK) {
+            Main.wm._showWorkspaceSwitcher(display, window, binding);
+            return;
+        }
         const [action, , , side] = binding.get_name().split('-');
         const direction = side === 'left' ? Meta.MotionDirection.LEFT : Meta.MotionDirection.RIGHT;
         if (action === 'move') {
@@ -174,9 +181,9 @@ export default class WorkspaceMonitor extends Extension {
             osd.show(index, icon, label, null, null);
     }
 
-    _topWindow(index, workspace) {
+    _topWindow(index, workspace, exclude = []) {
         const windows = global.display.get_tab_list(Meta.TabList.NORMAL, workspace)
-            .filter(w => w.get_monitor() === index && !w.minimized);
+            .filter(w => w.get_monitor() === index && !w.minimized && !exclude.includes(w));
         return windows[0] ?? null;
     }
 
@@ -216,6 +223,7 @@ export default class WorkspaceMonitor extends Extension {
         if (to === from)
             return;
 
+        const focused = global.display.focus_window;
         const stay = [];
         for (const win of global.display.list_all_windows()) {
             if (win.is_override_redirect() || win.is_on_all_workspaces() ||
@@ -234,7 +242,11 @@ export default class WorkspaceMonitor extends Extension {
         for (const win of stay)
             win.stick();
 
-        const focus = carry ?? this._topWindow(monitor, to);
+        // Never let GNOME pick a focus window itself: stuck windows count as being
+        // on the new workspace, so it could briefly focus one on another display
+        // (a game there would unmute). Keep focus put if this display is empty.
+        const focus = carry ?? this._topWindow(monitor, to, stay) ??
+            (stay.includes(focused) ? focused : null);
         const time = global.get_current_time();
         if (focus)
             to.activate_with_focus(focus, time);
