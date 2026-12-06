@@ -1295,6 +1295,21 @@ class KySettings(Adw.Application):
             cycle_row.set_sensitive(False)
             cycle_row.set_subtitle("Install the Workspace Monitor update to enable this shortcut.")
         workspace_group.add(cycle_row)
+        wm_prefs = Gio.Settings.new("org.gnome.desktop.wm.preferences")
+        self._workspace_mutter = Gio.Settings.new("org.gnome.mutter")
+        auto_row = Adw.SwitchRow()
+        auto_row.set_title("Automatic Workspaces")
+        auto_row.set_subtitle("GNOME adds and removes workspaces as you use them (always one empty at the end).")
+        self._workspace_mutter.bind("dynamic-workspaces", auto_row, "active", Gio.SettingsBindFlags.DEFAULT)
+        workspace_group.add(auto_row)
+        count_row = Adw.SpinRow.new_with_range(1, 36, 1)
+        count_row.set_title("Workspaces Available")
+        count_row.set_subtitle("A fixed number of workspaces. Turn off Automatic Workspaces to use it.")
+        wm_prefs.bind("num-workspaces", count_row, "value", Gio.SettingsBindFlags.DEFAULT)
+        self._workspace_mutter.bind("dynamic-workspaces", count_row, "sensitive",
+            Gio.SettingsBindFlags.GET | Gio.SettingsBindFlags.INVERT_BOOLEAN | Gio.SettingsBindFlags.NO_SENSITIVITY)
+        self._workspace_prefs = wm_prefs
+        workspace_group.add(count_row)
         page.add(workspace_group)
 
         # Screen Off group

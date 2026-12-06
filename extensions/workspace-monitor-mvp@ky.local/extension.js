@@ -247,11 +247,19 @@ export default class WorkspaceMonitor extends Extension {
         // (a game there would unmute). Keep focus put if this display is empty.
         const focus = carry ?? this._topWindow(monitor, to, stay) ??
             (stay.includes(focused) ? focused : null);
+        // GNOME's slide animation moves every display's background, even though
+        // only this display's windows change. Switch instantly instead.
         const time = global.get_current_time();
-        if (focus)
-            to.activate_with_focus(focus, time);
-        else
-            to.activate(time);
+        const shouldAnimate = Main.wm._shouldAnimate;
+        Main.wm._shouldAnimate = () => false;
+        try {
+            if (focus)
+                to.activate_with_focus(focus, time);
+            else
+                to.activate(time);
+        } finally {
+            Main.wm._shouldAnimate = shouldAnimate;
+        }
         this._osd(monitor, `Workspace ${to.index() + 1}`);
 
         // Unstick once the slide animation has finished; changing workspaces

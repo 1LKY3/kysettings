@@ -333,3 +333,8 @@ Copy Path menu and clipboard selection the same way.
 Workspace Monitor also has a **Cycle Monitors with Keyboard** toggle in
 Display → Workspaces. When enabled, Ctrl+Alt+Up/Down chooses the target display
 and Ctrl+Alt+Left/Right switches its workspace.
+Super+Alt+Left/Right always switches every display together. Per-display switches
+are instant (no slide), since GNOME's animation would move every background.
+
+**Automatic Workspaces** and **Workspaces Available** (Display → Workspaces) set
+GNOME's dynamic workspaces or a fixed count (1–36).
