@@ -116,7 +116,7 @@ export default class WorkspaceMonitor extends Extension {
 
     _onSwitch(display, window, binding) {
         // Super+Alt+Left/Right keeps GNOME's switch of every display at once.
-        if (binding.get_mask() & Meta.VirtualModifier.SUPER_MASK) {
+        if (binding.get_mask() & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK)) {
             Main.wm._showWorkspaceSwitcher(display, window, binding);
             return;
         }
