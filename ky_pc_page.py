@@ -492,15 +492,22 @@ class PCPage:
         if compact:
             self._homes = [(w, w.get_parent(), w.get_prev_sibling()) for w, *_ in cells]
             self._heights = [(g, g.get_content_height()) for g in graphs]
-            dash = Gtk.Grid(column_spacing=24, row_spacing=18, column_homogeneous=True)
+            # Two independent columns (not grid rows), so a tall card never leaves a gap beside it.
+            dash = Gtk.Box(spacing=24, homogeneous=True)
+            cols = [Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14) for _ in range(2)]
+            for c in cols:
+                dash.append(c)
             for w, col, row, span in cells:
-                w.get_parent().remove(w); dash.attach(w, col, row, span, 1)
+                w.get_parent().remove(w)
+                (cols[0] if span == 2 or col == 0 else cols[1]).append(w)
             for g in graphs:
                 g.set_content_height(120)
+            self._spacing = self.columns.get_spacing(); self.columns.set_spacing(14)
             self.columns.prepend(dash); self._dash = dash
         else:
             for w, *_ in cells:
-                self._dash.remove(w)
+                w.get_parent().remove(w)
+            self.columns.set_spacing(self._spacing)
             for w, parent, prev in self._homes:      # in build order, so each sibling is back first
                 parent.insert_child_after(w, prev)
             for g, h in self._heights:
