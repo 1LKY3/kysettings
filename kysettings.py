@@ -2643,7 +2643,7 @@ class KySettings(Adw.Application):
 
         # Screenshot toggle
         ss_row = Adw.SwitchRow()
-        ss_row.set_title("Screenshot")
+        ss_row.set_title("Screenshot Shortcuts")
         ss_row.set_subtitle(
             "Ctrl + Shift + S or Super + Shift + S opens screenshot selection")
         screenshot_settings = Gio.Settings.new("org.gnome.shell.keybindings")
