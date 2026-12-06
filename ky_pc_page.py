@@ -336,7 +336,7 @@ class PCPage:
         self.column.append(g); return g
 
     def _build(self):
-        g = self._group("")
+        g = self.hero_group = self._group("")
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         hero.add_css_class("card"); hero.add_css_class("pc-hero")
         for side in ("top", "bottom", "start", "end"):
@@ -347,8 +347,8 @@ class PCPage:
         top = Gtk.Box(spacing=14)
         self.hero_value = Gtk.Label(xalign=0); self.hero_value.add_css_class("pc-hero-value")
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=2)
-        self.hero_free = Gtk.Label(xalign=0); self.hero_free.add_css_class("pc-hero-free")
-        self.hero_mult = Gtk.Label(xalign=0); self.hero_mult.add_css_class("dim-label")
+        self.hero_free = Gtk.Label(xalign=0, wrap=True); self.hero_free.add_css_class("pc-hero-free")
+        self.hero_mult = Gtk.Label(xalign=0, wrap=True); self.hero_mult.add_css_class("dim-label")
         side.append(self.hero_free); side.append(self.hero_mult)
         top.append(self.hero_value); top.append(side)
         self.zones = ZoneBar()
@@ -363,7 +363,7 @@ class PCPage:
         hero.append(inner); g.add(hero)
         self._build_tune()
 
-        g = self._group("Where Your Memory Is", "Everything the PC is holding right now")
+        g = self.where_group = self._group("Where Your Memory Is", "Everything the PC is holding right now")
         self.bar = MemoryBar(); g.add(self.bar)
         g = self._group("")
         self.rows = {}
@@ -376,7 +376,7 @@ class PCPage:
                 ("left", "Still available", "Room left before the ceiling", EFF_C)):
             row, label = value_row(title, sub, rgb); self.rows[key] = label; g.add(row)
 
-        g = self._group("Memory and Swap History")
+        g = self.mem_group = self._group("Memory and Swap History")
         self.mem_graph = Graph(height=140, fill_first=False); g.add(self.mem_graph)
         legend = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=2, column_spacing=14, row_spacing=2); legend.set_margin_top(6)
         self.mem_legend = {}
@@ -400,7 +400,7 @@ class PCPage:
         self.column = self.right
         if self.sampler.gpu_dev:
             self._build_gpu()
-        g = self._group("CPU History")
+        g = self.cpu_group = self._group("CPU History")
         self.cpu_graph = Graph(height=230); g.add(self.cpu_graph)
         n = len(self.sampler.cpu) - 1
         self.core_colors = core_colors(n)
@@ -418,13 +418,43 @@ class PCPage:
                                 ("load", "Load average", "1, 5 and 15 minutes")):
             row, label = value_row(title, sub); self.cpu_rows[key] = label; g.add(row)
 
-        g = self._group("Network History")
+        g = self.net_group = self._group("Network History")
         self.net_graph = Graph(percent=False, fill_first=True); g.add(self.net_graph)
         g = self._group("")
         self.net_rows = {}
         for key, title, rgb in (("rx", "Receiving", RX_C), ("tx", "Sending", TX_C)):
             row, label = value_row(title, "", rgb); self.net_rows[key] = (row, label); g.add(row)
 
+
+    # ------------------------------------------------------------ compact (half screen)
+    # At half-screen width and below, the live overview moves into a two-column grid at the
+    # top, in priority order, so it all fits on one half-height screen; details follow below.
+    def set_compact(self, compact):
+        if compact == bool(getattr(self, "_dash", None)):
+            return
+        gpu = getattr(self, "gpu_group", None)
+        cells = [(self.cpu_group, 0, 0, 1 if gpu else 2), (gpu, 1, 0, 1),
+                 (self.hero_group, 0, 1, 1), (self.mem_group, 1, 1, 1),
+                 (self.where_group, 0, 2, 1), (self.net_group, 1, 2, 1)]
+        cells = [c for c in cells if c[0] is not None]
+        graphs = [g for g in (self.cpu_graph, getattr(self, "gpu_graph", None), self.mem_graph, self.net_graph) if g]
+        if compact:
+            self._homes = [(w, w.get_parent(), w.get_prev_sibling()) for w, *_ in cells]
+            self._heights = [(g, g.get_content_height()) for g in graphs]
+            dash = Gtk.Grid(column_spacing=24, row_spacing=18, column_homogeneous=True)
+            for w, col, row, span in cells:
+                w.get_parent().remove(w); dash.attach(w, col, row, span, 1)
+            for g in graphs:
+                g.set_content_height(120)
+            self.columns.prepend(dash); self._dash = dash
+        else:
+            for w, *_ in cells:
+                self._dash.remove(w)
+            for w, parent, prev in self._homes:      # in build order, so each sibling is back first
+                parent.insert_child_after(w, prev)
+            for g, h in self._heights:
+                g.set_content_height(h)
+            self.columns.remove(self._dash); self._dash = None
 
     # ------------------------------------------------------------ GPU
     def _build_gpu(self):

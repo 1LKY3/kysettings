@@ -668,6 +668,8 @@ class KySettings(Adw.Application):
             stacked = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1100sp"))
             stacked.add_setter(pc_columns, "orientation", Gtk.Orientation.VERTICAL)
             stacked.add_setter(pc_columns, "homogeneous", False)
+            stacked.connect("apply", lambda *_: self.pc_page.set_compact(True))
+            stacked.connect("unapply", lambda *_: self.pc_page.set_compact(False))
             self.win.add_breakpoint(stacked)
         self._wire_desktop_refresh()
         self.win.connect("notify::is-active", self._queue_desktop_refresh)
