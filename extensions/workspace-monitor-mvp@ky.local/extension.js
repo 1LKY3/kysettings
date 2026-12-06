@@ -40,6 +40,7 @@ const SWITCH = ['switch-to-workspace-left', 'switch-to-workspace-right',
     'move-to-workspace-left', 'move-to-workspace-right'];
 const CYCLE = ['switch-to-workspace-up', 'switch-to-workspace-down'];
 const SKIP_TYPES = [Meta.WindowType.DESKTOP, Meta.WindowType.DOCK];
+const TILING_ASSISTANT = 'tiling-assistant@ubuntu.com';
 
 export default class WorkspaceMonitor extends Extension {
     enable() {
@@ -51,6 +52,8 @@ export default class WorkspaceMonitor extends Extension {
         this._busy = false;
         this._timeout = 0;
         this._dialog = null;
+        this._twm = null;
+        this._loadTilingAssistant();
 
         this._settings.connectObject(
             'changed::cycle-monitors', () => this._sync(),
@@ -61,7 +64,40 @@ export default class WorkspaceMonitor extends Extension {
         this._dbus.export(Gio.DBus.session, DBUS_PATH);
     }
 
+    // Tiling Assistant untiles a tiled window whenever its workspace changes.
+    // The per-display switch briefly sticks and re-homes the other displays'
+    // windows, which would untile them. Its own escape hatch (_ignoreWsChange,
+    // used for dynamic workspace add/remove) is set while we shuffle. GJS caches
+    // modules by URI, so importing its file gives the live class.
+    async _loadTilingAssistant() {
+        try {
+            const ext = Main.extensionManager.lookup(TILING_ASSISTANT);
+            if (!ext?.dir)
+                return;
+            const uri = ext.dir.get_child('src/extension/tilingWindowManager.js').get_uri();
+            const mod = await import(uri);
+            if (this._settings)
+                this._twm = mod.TilingWindowManager ?? null;
+        } catch (e) {
+            console.warn(`Workspace Monitor: Tiling Assistant not hooked: ${e}`);
+        }
+    }
+
+    _quietly(fn) {
+        const twm = this._twm;
+        const saved = twm ? twm._ignoreWsChange : false;
+        if (twm)
+            twm._ignoreWsChange = true;
+        try {
+            fn();
+        } finally {
+            if (twm)
+                twm._ignoreWsChange = saved;
+        }
+    }
+
     disable() {
+        this._twm = null;
         this._dbus?.unexport();
         this._dbus = null;
         this._dialog?.close();
@@ -225,22 +261,24 @@ export default class WorkspaceMonitor extends Extension {
 
         const focused = global.display.focus_window;
         const stay = [];
-        for (const win of global.display.list_all_windows()) {
-            if (win.is_override_redirect() || win.is_on_all_workspaces() ||
-                SKIP_TYPES.includes(win.get_window_type()))
-                continue;
-            if (win === carry) {
-                stay.push(win);
-            } else if (win.get_monitor() !== monitor) {
-                const ws = win.get_workspace();
-                if (ws === from)
+        this._quietly(() => {
+            for (const win of global.display.list_all_windows()) {
+                if (win.is_override_redirect() || win.is_on_all_workspaces() ||
+                    SKIP_TYPES.includes(win.get_window_type()))
+                    continue;
+                if (win === carry) {
                     stay.push(win);
-                else if (ws === to)
-                    win.change_workspace(from);
+                } else if (win.get_monitor() !== monitor) {
+                    const ws = win.get_workspace();
+                    if (ws === from)
+                        stay.push(win);
+                    else if (ws === to)
+                        win.change_workspace(from);
+                }
             }
-        }
-        for (const win of stay)
-            win.stick();
+            for (const win of stay)
+                win.stick();
+        });
 
         // Never let GNOME pick a focus window itself: stuck windows count as being
         // on the new workspace, so it could briefly focus one on another display
@@ -253,10 +291,12 @@ export default class WorkspaceMonitor extends Extension {
         const shouldAnimate = Main.wm._shouldAnimate;
         Main.wm._shouldAnimate = () => false;
         try {
-            if (focus)
-                to.activate_with_focus(focus, time);
-            else
-                to.activate(time);
+            this._quietly(() => {
+                if (focus)
+                    to.activate_with_focus(focus, time);
+                else
+                    to.activate(time);
+            });
         } finally {
             Main.wm._shouldAnimate = shouldAnimate;
         }
@@ -284,13 +324,15 @@ export default class WorkspaceMonitor extends Extension {
         this._pending = null;
         this._busy = false;
         const target = global.workspace_manager.get_active_workspace() ?? to;
-        for (const win of stay) {
-            try {
-                win.unstick();
-                win.change_workspace(target);
-            } catch (e) {
-                // The window closed during the switch.
+        this._quietly(() => {
+            for (const win of stay) {
+                try {
+                    win.unstick();
+                    win.change_workspace(target);
+                } catch (e) {
+                    // The window closed during the switch.
+                }
             }
-        }
+        });
     }
 }
