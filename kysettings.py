@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import signal
 import sys
 import tarfile
@@ -777,14 +778,21 @@ class KySettings(Adw.Application):
             self.release()
 
     CHROME_AGENT_SCRIPT = pathlib.Path.home() / ".local/share/chrome-agent/chrome-agent.sh"
-    CHROME_AGENT_FLAG = pathlib.Path.home() / ".config/chrome-agent/enabled"
-    CHROME_AGENT_SUBTITLE = ("Mirror your Chrome logins into a debug copy the opencode "
-                             "agent can drive; OFF closes it, wipes the copy and blocks access")
+    # Root-owned: only a sudoer can create it (pkexec asks for their own
+    # password each time), so an agent running as this user cannot turn it on.
+    CHROME_AGENT_FLAG = pathlib.Path("/var/lib/chrome-agent/enabled")
+    CHROME_AGENT_SUBTITLE = ("Mirror your Chrome logins into a debug copy agents "
+                             "can drive. Turning ON needs a sudoer's password; OFF closes it, "
+                             "wipes the copy and blocks access")
     REFRESH_BROWSERS_SUBTITLE = ("Restart Chrome into the debug browser, restoring your "
                                  "tabs and anchored windows")
 
     def _chrome_agent_enabled(self):
-        return self.CHROME_AGENT_FLAG.exists()
+        try:
+            st = self.CHROME_AGENT_FLAG.lstat()
+        except OSError:
+            return False
+        return st.st_uid == 0 and stat.S_ISREG(st.st_mode)
 
     def _refresh_chrome_agent(self):
         row = self.chrome_agent_row
@@ -807,7 +815,8 @@ class KySettings(Adw.Application):
         if self._initializing:
             return
         row.set_sensitive(False)
-        row.set_subtitle("Applying Chrome agent access…")
+        row.set_subtitle("Waiting for your password…" if row.get_active()
+                         else "Turning off Chrome agent access…")
         action = "enable" if row.get_active() else "disable"
         try:
             process = Gio.Subprocess.new(
