@@ -197,6 +197,7 @@ the switch reads that lock rather than a `pgrep` match (`pgrep -f` matches any
 command line that merely mentions the script, which reported false positives).
 
 **Wireless**
+- Wifi reset — generic radio/driver/connection reset (`wifi-reset`, works with most adapters and network managers; `--soft` skips the driver reload)
 - Bluetooth power toggle and adapter reset
 - PDANet+ Proxy — sets GNOME system proxy + shell env vars + apt config for WiFi tethering through PDANet+
 - Transparent Proxy (redsocks) — routes ALL TCP traffic through PDANet+ via iptables for apps that ignore system proxy settings

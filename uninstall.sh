@@ -67,6 +67,7 @@ rm -f ~/.local/bin/minecraft-auto-mute.sh
 pkill -f speech-lock 2>/dev/null || true
 rm -f ~/.local/bin/speech-lock
 rm -f ~/.local/bin/bt-reset
+rm -f ~/.local/bin/wifi-reset
 rm -f ~/.local/bin/keychron-super
 rm -f ~/.local/bin/monitor-brightness
 # Keep the user's persistent keyboard preference when removing the app.

@@ -2255,6 +2255,21 @@ class KySettings(Adw.Application):
         page = Adw.PreferencesPage()
         page.set_title("Wireless")
 
+        # Wifi group
+        wifi_group = Adw.PreferencesGroup()
+        wifi_group.set_title("Wifi")
+
+        wifi_reset_row = Adw.ActionRow()
+        wifi_reset_row.set_title("reset")
+        wifi_reset_row.set_subtitle("Restart the Wi-Fi radio, driver, and connection")
+        wifi_reset_btn = Gtk.Button(label="Reset")
+        wifi_reset_btn.set_valign(Gtk.Align.CENTER)
+        wifi_reset_btn.connect("clicked", self.on_wifi_reset)
+        wifi_reset_row.add_suffix(wifi_reset_btn)
+        wifi_group.add(wifi_reset_row)
+
+        page.add(wifi_group)
+
         # Bluetooth group
         bt_group = Adw.PreferencesGroup()
         bt_group.set_title("Bluetooth")
@@ -2308,6 +2323,38 @@ class KySettings(Adw.Application):
         page.add(pda_group)
         self.stack.add_titled(page, "wireless", "Wireless")
         self.stack.get_page(page).set_icon_name("network-wireless-symbolic")
+
+    def on_wifi_reset(self, button):
+        """Generic Wi-Fi reset (radio, driver, connection manager)."""
+        button.set_sensitive(False)
+        button.set_label("Resetting...")
+        self._wifi_reset_proc = subprocess.Popen(
+            ["pkexec", os.path.expanduser("~/.local/bin/wifi-reset")],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._wifi_reset_polls = 0
+        GLib.timeout_add(2000, self._wifi_reset_poll, button)
+
+    def _wifi_reset_poll(self, button):
+        self._wifi_reset_polls += 1
+        ret = self._wifi_reset_proc.poll()
+        if ret is None and self._wifi_reset_polls < 45:
+            button.set_label(f"Resetting... ({self._wifi_reset_polls * 2}s)")
+            return True
+        button.set_sensitive(True)
+        if ret == 0:
+            button.set_label("Reset ✓")
+        elif ret is None:
+            button.set_label("Reset (timed out)")
+        else:
+            button.set_label("Reset (no connection)")
+        GLib.timeout_add(5000, self._wifi_reset_label_clear, button)
+        return False
+
+    def _wifi_reset_label_clear(self, button):
+        button.set_label("Reset")
+        return False
 
     def is_bluetooth_powered(self):
         """Check if Bluetooth adapter is powered on."""

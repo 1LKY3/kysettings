@@ -90,6 +90,9 @@ chmod +x ~/.local/bin/speech-lock
 cp scripts/bt-reset ~/.local/bin/bt-reset
 chmod +x ~/.local/bin/bt-reset
 
+cp scripts/wifi-reset ~/.local/bin/wifi-reset
+chmod +x ~/.local/bin/wifi-reset
+
 cp scripts/keychron-super ~/.local/bin/keychron-super
 cp scripts/file-previews ~/.local/bin/file-previews
 chmod +x ~/.local/bin/file-previews
