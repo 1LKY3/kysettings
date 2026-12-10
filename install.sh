@@ -90,8 +90,15 @@ chmod +x ~/.local/bin/speech-lock
 cp scripts/bt-reset ~/.local/bin/bt-reset
 chmod +x ~/.local/bin/bt-reset
 
-cp scripts/wifi-reset ~/.local/bin/wifi-reset
-chmod +x ~/.local/bin/wifi-reset
+# wifi-reset runs as root (pkexec) from Wireless > Wifi > reset, so it lives
+# root-owned in /usr/local/sbin: a copy in ~/.local/bin could be changed by any
+# program running as you and then run as root the next time Reset is clicked.
+if ! cmp -s scripts/wifi-reset /usr/local/sbin/wifi-reset; then
+    echo "Installing wifi-reset to /usr/local/sbin (needs sudo)"
+    sudo install -o root -g root -m 755 scripts/wifi-reset /usr/local/sbin/wifi-reset ||
+        echo "WARNING: wifi-reset not installed; the Wifi reset button needs it"
+fi
+rm -f ~/.local/bin/wifi-reset
 
 cp scripts/keychron-super ~/.local/bin/keychron-super
 cp scripts/file-previews ~/.local/bin/file-previews

@@ -197,7 +197,7 @@ the switch reads that lock rather than a `pgrep` match (`pgrep -f` matches any
 command line that merely mentions the script, which reported false positives).
 
 **Wireless**
-- Wifi reset — generic radio/driver/connection reset (`wifi-reset`, works with most adapters and network managers; `--soft` skips the driver reload)
+- Wifi reset: one button that brings a stuck Wi-Fi adapter back without a reboot (e.g. after sleep). `wifi-reset` turns the radio off, unloads the whole driver stack, resets the adapter hardware (PCI reset, or remove + rescan; USB re-plug), reloads the driver, restarts the network services, reconnects, and reports gateway latency and loss. Finds adapters through /sys, so it works with most chips and with NetworkManager, iwd, wpa_supplicant or systemd-networkd. Installed root-owned to /usr/local/sbin; `wifi-reset --soft` skips the driver and hardware steps
 - Bluetooth power toggle and adapter reset
 - PDANet+ Proxy — sets GNOME system proxy + shell env vars + apt config for WiFi tethering through PDANet+
 - Transparent Proxy (redsocks) — routes ALL TCP traffic through PDANet+ via iptables for apps that ignore system proxy settings

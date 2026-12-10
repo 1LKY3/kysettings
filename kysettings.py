@@ -43,6 +43,11 @@ WINDOW_STATE = CONFIG_DIR / "window.json"
 GAME_MUTE_SCRIPT = os.path.expanduser("~/.local/bin/game-auto-mute.py")
 GAME_MUTE_AUTOSTART = pathlib.Path.home() / ".config" / "autostart" / "game-auto-mute.desktop"
 GAME_MUTE_LOCK = pathlib.Path.home() / ".config" / "kysettings" / "game-auto-mute.lock"
+# Wireless > Wifi > reset. It runs as root through pkexec, so install.sh puts it
+# root-owned in /usr/local/sbin: a copy the user can edit would let any program
+# running as the user get root the next time Reset is clicked.
+WIFI_RESET = "/usr/local/sbin/wifi-reset"
+WIFI_RESET_STATUS = "/run/wifi-reset.status"
 # Presence opts the daemon into the experimental shell-backed focus source.
 GAME_MUTE_WAYLAND_FLAG = (
     pathlib.Path.home() / ".config" / "kysettings" / "wayland-focus.enabled")
@@ -2261,12 +2266,14 @@ class KySettings(Adw.Application):
 
         wifi_reset_row = Adw.ActionRow()
         wifi_reset_row.set_title("reset")
-        wifi_reset_row.set_subtitle("Restart the Wi-Fi radio, driver, and connection")
+        wifi_reset_row.set_subtitle(self._wifi_reset_subtitle())
         wifi_reset_btn = Gtk.Button(label="Reset")
         wifi_reset_btn.set_valign(Gtk.Align.CENTER)
+        wifi_reset_btn.set_sensitive(os.path.exists(WIFI_RESET))
         wifi_reset_btn.connect("clicked", self.on_wifi_reset)
         wifi_reset_row.add_suffix(wifi_reset_btn)
         wifi_group.add(wifi_reset_row)
+        self.wifi_reset_row = wifi_reset_row
 
         page.add(wifi_group)
 
@@ -2324,32 +2331,60 @@ class KySettings(Adw.Application):
         self.stack.add_titled(page, "wireless", "Wireless")
         self.stack.get_page(page).set_icon_name("network-wireless-symbolic")
 
+    def _wifi_reset_subtitle(self):
+        """Idle subtitle for the reset row: the last result, if any."""
+        if not os.path.exists(WIFI_RESET):
+            return "Not installed. Run ./install.sh"
+        try:
+            with open(WIFI_RESET_STATUS) as f:
+                last = f.read().strip()
+        except OSError:
+            last = ""
+        if last.startswith(("OK", "POOR", "FAILED")):
+            return f"Last reset: {last}"
+        return "Reset the Wi-Fi driver, adapter hardware, and connection"
+
     def on_wifi_reset(self, button):
-        """Generic Wi-Fi reset (radio, driver, connection manager)."""
+        """Full Wi-Fi reset: driver stack, adapter hardware, services, reconnect."""
         button.set_sensitive(False)
         button.set_label("Resetting...")
+        self.wifi_reset_row.set_subtitle("Waiting for your password...")
+        self._wifi_reset_started = datetime.now().timestamp()
         self._wifi_reset_proc = subprocess.Popen(
-            ["pkexec", os.path.expanduser("~/.local/bin/wifi-reset")],
+            ["pkexec", WIFI_RESET],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self._wifi_reset_polls = 0
-        GLib.timeout_add(2000, self._wifi_reset_poll, button)
+        GLib.timeout_add(1000, self._wifi_reset_poll, button)
+
+    def _wifi_reset_status(self):
+        """This run's progress or result line from wifi-reset ("" if none yet)."""
+        try:
+            if os.path.getmtime(WIFI_RESET_STATUS) < self._wifi_reset_started - 1:
+                return ""  # left over from an earlier run
+            with open(WIFI_RESET_STATUS) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
 
     def _wifi_reset_poll(self, button):
-        self._wifi_reset_polls += 1
         ret = self._wifi_reset_proc.poll()
-        if ret is None and self._wifi_reset_polls < 45:
-            button.set_label(f"Resetting... ({self._wifi_reset_polls * 2}s)")
-            return True
+        status = self._wifi_reset_status()
+        if ret is None:
+            if status:
+                elapsed = int(datetime.now().timestamp() - self._wifi_reset_started)
+                self.wifi_reset_row.set_subtitle(status)
+                button.set_label(f"Resetting... ({elapsed}s)")
+            return True  # wifi-reset bounds its own waits
         button.set_sensitive(True)
-        if ret == 0:
-            button.set_label("Reset ✓")
-        elif ret is None:
-            button.set_label("Reset (timed out)")
-        else:
-            button.set_label("Reset (no connection)")
-        GLib.timeout_add(5000, self._wifi_reset_label_clear, button)
+        if ret in (126, 127) and not status:
+            # pkexec: password dialog dismissed (126) or not authorized (127)
+            self.wifi_reset_row.set_subtitle("Not run: the password dialog was cancelled")
+            button.set_label("Reset")
+            return False
+        self.wifi_reset_row.set_subtitle(status or f"wifi-reset stopped with code {ret}")
+        button.set_label({0: "Reset ✓", 2: "Reset (weak)"}.get(ret, "Reset ✗"))
+        GLib.timeout_add(8000, self._wifi_reset_label_clear, button)
         return False
 
     def _wifi_reset_label_clear(self, button):

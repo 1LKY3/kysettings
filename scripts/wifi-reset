@@ -1,137 +1,382 @@
 #!/bin/bash
-# Generic Wi-Fi reset. Works with most adapters (PCIe, USB, SDIO) and network
-# managers (NetworkManager, iwd, wpa_supplicant/dhcpcd, systemd-networkd).
-# Run as root (pkexec). Usage: wifi-reset [--soft]
-#   --soft  only toggle the radio and restart the network service
-#   default additionally reloads the adapter's kernel driver, and if that is
-#   not possible re-binds the device on its bus, which clears stuck firmware.
-# Log: /tmp/wifi-reset.log
+# wifi-reset: bring a stuck or crawling Wi-Fi adapter back without a reboot,
+# for example after the computer wakes from sleep.
+#
+# Runs every reset in order, then checks the connection:
+#   1. radio off
+#   2. unload the adapter's whole driver stack (driver + its helper modules)
+#   3. reset the adapter hardware: PCI reset (or remove + rescan if the card
+#      fell off the bus), USB re-plug, or a driver re-bind on other buses
+#   4. load the driver stack again (fresh firmware, current modprobe options)
+#   5. restart the network services that are running (wpa_supplicant, iwd,
+#      NetworkManager, systemd-networkd, connman, dhcpcd) on systemd, OpenRC
+#      or runit
+#   6. radio on, reconnect, and measure the link to the gateway
+#
+# Generic: adapters are found through /sys (every wireless interface, plus
+# PCI wireless controllers whose interface has disappeared), so nothing here
+# depends on a particular chip, driver or interface name.
+#
+# Usage:  wifi-reset [--soft]       run as root: pkexec /usr/local/sbin/wifi-reset
+#   --soft  steps 1, 5 and 6 only (no driver or hardware reset)
+#
+# Progress and result, one line (KySettings shows it): /run/wifi-reset.status
+# Full log: /run/wifi-reset.log
+# Exit: 0 connected and healthy, 2 connected but poor, 3 not connected,
+#       1 did not run (not root, bad option, already running, no adapter)
 
-LOG=/tmp/wifi-reset.log
-exec > >(tee "$LOG") 2>&1
+STATUS=/run/wifi-reset.status
+LOG=/run/wifi-reset.log
 
 SOFT=0
-[ "$1" = "--soft" ] && SOFT=1
+case "${1:-}" in
+    "") ;;
+    --soft) SOFT=1 ;;
+    *) echo "usage: wifi-reset [--soft]" >&2; exit 1 ;;
+esac
 
-say() { echo "[wifi-reset] $*"; }
-
-[ "$(id -u)" -eq 0 ] || { say "must run as root (use pkexec)"; exit 1; }
-
-# Wireless interfaces: anything the kernel marks as wireless.
-IFACES=()
-for d in /sys/class/net/*; do
-    [ -d "$d/wireless" ] || [ -d "$d/phy80211" ] && IFACES+=("$(basename "$d")")
-done
-if [ ${#IFACES[@]} -eq 0 ]; then
-    say "no wireless interface found; trying rfkill unblock and a driver rescan"
+if [ "$(id -u)" -ne 0 ]; then
+    echo "wifi-reset: needs root, e.g. pkexec /usr/local/sbin/wifi-reset" >&2
+    exit 1
 fi
-say "interfaces: ${IFACES[*]:-none}"
 
-# Resolve, per interface: kernel driver module, and the bus device path.
-MODULES=()
-DEVPATHS=()
-for i in "${IFACES[@]}"; do
-    dev="$(readlink -f "/sys/class/net/$i/device" 2>/dev/null)"
-    [ -n "$dev" ] || continue
-    DEVPATHS+=("$dev")
-    mod="$(basename "$(readlink -f "$dev/driver/module" 2>/dev/null)" 2>/dev/null)"
-    [ -n "$mod" ] && [ "$mod" != "." ] && MODULES+=("$mod")
-done
-# De-duplicate
-mapfile -t MODULES < <(printf '%s\n' "${MODULES[@]}" | sort -u | sed '/^$/d')
-mapfile -t DEVPATHS < <(printf '%s\n' "${DEVPATHS[@]}" | sort -u | sed '/^$/d')
-
-# Which network service is in charge?
-active() { systemctl is-active --quiet "$1" 2>/dev/null; }
-MANAGER=""
-if   active NetworkManager;        then MANAGER=NetworkManager
-elif active iwd;                   then MANAGER=iwd
-elif active wpa_supplicant;        then MANAGER=wpa_supplicant
-elif active systemd-networkd;      then MANAGER=systemd-networkd
-elif command -v rc-service >/dev/null && rc-service NetworkManager status >/dev/null 2>&1; then MANAGER=openrc-nm
+umask 022
+if command -v flock >/dev/null 2>&1; then
+    exec 9>/run/wifi-reset.lock
+    flock -n 9 || { echo "wifi-reset: already running" >&2; exit 1; }
 fi
-say "network manager: ${MANAGER:-unknown}"
+exec > >(tee "$LOG") 2>&1
 
-svc() {  # svc ACTION NAME - systemd, with an OpenRC fallback
-    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-        systemctl "$1" "$2" 2>/dev/null
-    elif command -v rc-service >/dev/null 2>&1; then
-        rc-service "$2" "$1" 2>/dev/null
+STEP=0
+STEPS=6
+[ "$SOFT" -eq 1 ] && STEPS=3
+
+status() {  # one-line progress/result for the log and for KySettings
+    printf '%s\n' "$*" > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"
+    echo "[wifi-reset] $*"
+}
+
+step() {
+    STEP=$((STEP + 1))
+    status "Step $STEP/$STEPS: $*"
+}
+
+# --- finding adapters -------------------------------------------------------
+
+wifi_ifaces() {  # names of all wireless network interfaces
+    local d
+    for d in /sys/class/net/*; do
+        if [ -d "$d/wireless" ] || [ -d "$d/phy80211" ]; then echo "${d##*/}"; fi
+    done
+}
+
+wifi_devices() {  # sysfs paths of all Wi-Fi adapters
+    local i d
+    {
+        for i in $(wifi_ifaces); do
+            d="$(readlink -f "/sys/class/net/$i/device" 2>/dev/null)"
+            [ -n "$d" ] && [ -e "$d" ] && echo "$d"
+        done
+        # PCI wireless controllers (class 0x0280), even if their interface is gone
+        for d in /sys/bus/pci/devices/*; do
+            case "$(cat "$d/class" 2>/dev/null)" in
+                0x0280*) readlink -f "$d" ;;
+            esac
+        done
+    } | sort -u
+}
+
+bus_of() { basename "$(readlink -f "$1/subsystem" 2>/dev/null)"; }
+
+driver_module() {  # module driving the device at $1, or the one that would
+    local m
+    m="$(readlink -f "$1/driver/module" 2>/dev/null)"
+    if [ -n "$m" ] && [ -e "$m" ]; then
+        basename "$m"
+    elif [ -r "$1/modalias" ]; then
+        modprobe -R "$(cat "$1/modalias")" 2>/dev/null | head -n1
     fi
 }
 
-# 1. Radio off, unblock any software block.
-say "radio off"
-command -v nmcli >/dev/null && nmcli radio wifi off 2>/dev/null
-for i in "${IFACES[@]}"; do ip link set "$i" down 2>/dev/null; done
-command -v rfkill >/dev/null && rfkill block wifi 2>/dev/null
-sleep 1
+module_stack() {  # module $1 and everything it depends on, leaf first
+    local queue=("$1") seen=" " m d
+    while [ ${#queue[@]} -gt 0 ]; do
+        m="${queue[0]//-/_}"
+        queue=("${queue[@]:1}")
+        case "$seen" in *" $m "*) continue ;; esac
+        seen="$seen$m "
+        echo "$m"
+        for d in $(modinfo -F depends "$m" 2>/dev/null | tr ',' ' '); do
+            queue+=("$d")
+        done
+    done
+}
 
-# 2. Reset the driver (unless --soft).
-if [ "$SOFT" -eq 0 ]; then
-    reloaded=0
-    for m in "${MODULES[@]}"; do
-        say "reloading driver: $m"
-        if modprobe -r "$m" 2>/dev/null; then
-            sleep 2
-            modprobe "$m" 2>/dev/null && reloaded=1
+# --- resetting --------------------------------------------------------------
+
+unload_modules() {  # unload these modules, users before what they use;
+    local again=1 m  # modules still used by something else stay loaded
+    while [ "$again" -eq 1 ]; do
+        again=0
+        for m in "$@"; do
+            [ -r "/sys/module/$m/refcnt" ] || continue           # not loaded, or built in
+            [ "$(cat "/sys/module/$m/refcnt")" = 0 ] || continue # still in use
+            if rmmod "$m" 2>/dev/null; then
+                echo "  unloaded $m"
+                again=1
+            fi
+        done
+    done
+}
+
+wait_for_path() {  # up to $2 seconds for $1 to exist
+    local end=$((SECONDS + $2))
+    while [ ! -e "$1" ]; do
+        [ "$SECONDS" -ge "$end" ] && return 1
+        sleep 0.5
+    done
+}
+
+pci_alive() {  # live config-space read; ffff means the card is off the bus
+    [ "$(od -An -tx2 -N2 "$1/config" 2>/dev/null | tr -d ' \n')" != "ffff" ]
+}
+
+hw_reset() {  # reset the adapter at sysfs path $1 on its bus
+    local dev="$1" name="${1##*/}" usbdev drv
+    case "$(bus_of "$dev")" in
+    pci)
+        # Normally the driver is unloaded by now; if it is built in, unbind it.
+        [ -e "$dev/driver" ] && echo "$name" > "$dev/driver/unbind" 2>/dev/null
+        if pci_alive "$dev" && [ -w "$dev/reset" ] && echo 1 > "$dev/reset" 2>/dev/null; then
+            echo "  PCI reset of $name ($(cat "$dev/reset_method" 2>/dev/null || echo default))"
         else
-            say "  could not unload $m (in use or built in)"
+            echo "  re-enumerating $name (PCI remove + rescan)"
+            echo 1 > "$dev/remove" 2>/dev/null
+            sleep 1
+        fi
+        echo 1 > /sys/bus/pci/rescan
+        wait_for_path "/sys/bus/pci/devices/$name" 10 ||
+            echo "  $name did not come back on the PCI bus"
+        echo "$name" > /sys/bus/pci/drivers_probe 2>/dev/null
+        ;;
+    usb)
+        # The interface sits on a USB interface (1-2:1.0); re-plug its device (1-2).
+        usbdev="$dev"
+        case "$name" in *:*) usbdev="$(dirname "$dev")" ;; esac
+        if [ -w "$usbdev/authorized" ]; then
+            echo "  USB re-plug of ${usbdev##*/}"
+            echo 0 > "$usbdev/authorized"
+            sleep 2
+            echo 1 > "$usbdev/authorized"
+            sleep 2
+        fi
+        ;;
+    *)
+        # SDIO, platform, ...: if the driver could not be unloaded, re-bind it.
+        if [ -e "$dev/driver" ]; then
+            drv="$(readlink -f "$dev/driver")"
+            echo "  re-binding $name to ${drv##*/}"
+            echo "$name" > "$drv/unbind" 2>/dev/null
+            sleep 1
+            echo "$name" > "$drv/bind" 2>/dev/null
+        fi
+        ;;
+    esac
+}
+
+rfkill_unblock() {  # clear soft blocks (a hardware switch can't be cleared)
+    local r
+    for r in /sys/class/rfkill/rfkill*; do
+        [ "$(cat "$r/type" 2>/dev/null)" = wlan ] && echo 0 > "$r/soft" 2>/dev/null
+    done
+}
+
+hard_blocked() {
+    local r
+    for r in /sys/class/rfkill/rfkill*; do
+        [ "$(cat "$r/type" 2>/dev/null)" = wlan ] &&
+            [ "$(cat "$r/hard" 2>/dev/null)" = 1 ] && return 0
+    done
+    return 1
+}
+
+# --- services ---------------------------------------------------------------
+
+INIT=other
+if [ -d /run/systemd/system ]; then INIT=systemd
+elif command -v rc-service >/dev/null 2>&1; then INIT=openrc
+elif command -v sv >/dev/null 2>&1; then INIT=runit
+fi
+
+svc_running() {
+    case "$INIT" in
+        systemd) systemctl is-active --quiet "$1" 2>/dev/null ;;
+        openrc)  rc-service "$1" status >/dev/null 2>&1 ;;
+        runit)   sv status "$1" 2>/dev/null | grep -q '^run:' ;;
+        *)       return 1 ;;
+    esac
+}
+
+svc_restart() {
+    case "$INIT" in
+        systemd) systemctl restart "$1" ;;
+        openrc)  rc-service "$1" restart >/dev/null ;;
+        runit)   sv restart "$1" >/dev/null ;;
+    esac
+}
+
+nm_running() { command -v nmcli >/dev/null 2>&1 && svc_running NetworkManager; }
+
+radio() {  # radio on|off
+    local i
+    nm_running && nmcli radio wifi "$1" 2>/dev/null
+    for i in $(wifi_ifaces); do
+        if [ "$1" = on ]; then ip link set "$i" up 2>/dev/null
+        else ip link set "$i" down 2>/dev/null; fi
+    done
+}
+
+kick_reconnect() {  # ask whichever manager is running to join a network now
+    local i
+    for i in $(wifi_ifaces); do
+        if nm_running; then
+            nmcli --wait 30 device connect "$i" >/dev/null 2>&1
+        elif command -v iwctl >/dev/null 2>&1 && svc_running iwd; then
+            iwctl station "$i" scan >/dev/null 2>&1
+        elif command -v wpa_cli >/dev/null 2>&1; then
+            wpa_cli -i "$i" reassociate >/dev/null 2>&1
         fi
     done
-    if [ "$reloaded" -eq 0 ]; then
-        # Fallback: unbind/rebind the device on its bus (PCI, USB, SDIO, platform).
-        for dev in "${DEVPATHS[@]}"; do
-            drv="$(readlink -f "$dev/driver" 2>/dev/null)"
-            [ -n "$drv" ] || continue
-            name="$(basename "$dev")"
-            say "re-binding $name on $(basename "$drv")"
-            echo "$name" > "$drv/unbind" 2>/dev/null
-            sleep 2
-            echo "$name" > "$drv/bind" 2>/dev/null
+}
+
+# --- checking ---------------------------------------------------------------
+
+wait_connected() {  # up to $1 seconds for a Wi-Fi interface whose gateway answers
+    local end=$((SECONDS + $1)) i gw
+    while :; do
+        for i in $(wifi_ifaces); do
+            gw="$(ip -4 route show default dev "$i" 2>/dev/null | awk '/via/ {print $3; exit}')"
+            if [ -n "$gw" ] && ping -n -c1 -W1 -I "$i" "$gw" >/dev/null 2>&1; then
+                IFACE="$i"
+                GW="$gw"
+                return 0
+            fi
         done
-    fi
+        [ "$SECONDS" -ge "$end" ] && return 1
+        sleep 1
+    done
+}
+
+measure() {  # LOSS (%), AVG and MAX (ms) of pings to the gateway
+    local out stats
+    out="$(ping -n -q -c 20 -i 0.2 -W 1 -I "$IFACE" "$GW" 2>&1)"
+    case "$out" in   # a ping without -i support (busybox): slower fallback
+        *"packet loss"*) ;;
+        *) out="$(ping -n -q -c 10 -W 1 -I "$IFACE" "$GW" 2>&1)" ;;
+    esac
+    LOSS="$(grep -o '[0-9.]*% packet loss' <<<"$out" | cut -d% -f1)"
+    stats="$(grep 'min/avg/max' <<<"$out" | sed 's/.*= *//; s/ *ms.*//')"
+    AVG="$(cut -d/ -f2 <<<"$stats")"
+    MAX="$(cut -d/ -f3 <<<"$stats")"
+}
+
+healthy() {  # at most 10% loss and 50 ms average to the gateway
+    awk -v l="${LOSS:-100}" -v a="${AVG:-99999}" 'BEGIN { exit !(l <= 10 && a <= 50) }'
+}
+
+ssid_of() {
+    local s=""
+    command -v iwgetid >/dev/null 2>&1 && s="$(iwgetid -r "$1" 2>/dev/null)"
+    [ -z "$s" ] && nm_running && s="$(nmcli -g GENERAL.CONNECTION device show "$1" 2>/dev/null)"
+    [ -z "$s" ] && command -v iw >/dev/null 2>&1 &&
+        s="$(iw dev "$1" link 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p')"
+    echo "${s:-unknown network}"
+}
+
+# --- main -------------------------------------------------------------------
+
+date
+rfkill_unblock
+
+DEVS=($(wifi_devices))
+if [ ${#DEVS[@]} -eq 0 ]; then
+    status "No Wi-Fi adapter visible; rescanning the PCI bus"
+    echo 1 > /sys/bus/pci/rescan 2>/dev/null
     sleep 3
+    DEVS=($(wifi_devices))
+fi
+if [ ${#DEVS[@]} -eq 0 ]; then
+    status "FAILED $(date +%H:%M): no Wi-Fi adapter found"
+    exit 1
 fi
 
-# 3. Radio back on.
-say "radio on"
-command -v rfkill >/dev/null && rfkill unblock wifi 2>/dev/null
-for i in "${IFACES[@]}"; do ip link set "$i" up 2>/dev/null; done
-# Interface names can appear after a reload.
+LEAVES=()
+for d in "${DEVS[@]}"; do
+    m="$(driver_module "$d")"
+    [ -n "$m" ] && LEAVES+=("${m//-/_}")
+    echo "adapter ${d##*/} on $(bus_of "$d"), driver ${m:-none}"
+done
+STACK=($(for m in "${LEAVES[@]}"; do module_stack "$m"; done | awk '!seen[$0]++'))
+
+# Services to restart, supplicants before the managers that use them.
+SERVICES=()
+for s in wpa_supplicant iwd; do svc_running "$s" && SERVICES+=("$s"); done
+for i in $(wifi_ifaces); do
+    svc_running "wpa_supplicant@$i" && SERVICES+=("wpa_supplicant@$i")
+done
+for s in NetworkManager systemd-networkd connman connmand dhcpcd; do
+    svc_running "$s" && SERVICES+=("$s")
+done
+
+step "turning the radio off"
+radio off
 sleep 1
-mapfile -t IFACES < <(for d in /sys/class/net/*; do
-    { [ -d "$d/wireless" ] || [ -d "$d/phy80211" ]; } && basename "$d"; done)
 
-# 4. Restart the service that manages the connection.
-case "$MANAGER" in
-    NetworkManager|openrc-nm) svc restart NetworkManager ;;
-    iwd)                      svc restart iwd ;;
-    wpa_supplicant)           svc restart wpa_supplicant ;;
-    systemd-networkd)         svc restart systemd-networkd; svc restart wpa_supplicant ;;
-esac
-command -v nmcli >/dev/null && nmcli radio wifi on 2>/dev/null
-sleep 3
+if [ "$SOFT" -eq 0 ]; then
+    step "unloading the driver (${STACK[*]:-none found})"
+    unload_modules "${STACK[@]}"
 
-# 5. Reconnect and verify (up to 30 s).
-PIDS=()
-for i in "${IFACES[@]}"; do
-    if command -v nmcli >/dev/null; then
-        nmcli device connect "$i" >/dev/null 2>&1 &
-        PIDS+=($!)
+    step "resetting the adapter hardware"
+    for d in "${DEVS[@]}"; do hw_reset "$d"; done
+
+    step "loading the driver"
+    for m in "${LEAVES[@]}"; do
+        modprobe "$m" 2>/dev/null || echo "  could not load $m"
+    done
+    wait_for_path /sys/class/net 1
+    end=$((SECONDS + 15))
+    while [ -z "$(wifi_ifaces)" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.5; done
+    rfkill_unblock
+fi
+
+step "restarting network services (${SERVICES[*]:-none running})"
+for s in "${SERVICES[@]}"; do
+    svc_restart "$s" && echo "  restarted $s"
+done
+sleep 2
+
+step "reconnecting"
+rfkill_unblock
+radio on
+wait_connected 15 || { kick_reconnect; wait_connected 40; }
+
+NOW="$(date +%H:%M)"
+if [ -z "${IFACE:-}" ]; then
+    if hard_blocked; then
+        status "FAILED $NOW: Wi-Fi is switched off by a hardware switch or key"
+    elif [ -z "$(wifi_ifaces)" ]; then
+        status "FAILED $NOW: the adapter did not come back; a reboot will restore it"
+    else
+        status "FAILED $NOW: the adapter is up but did not connect to a network"
     fi
-done
-# Wait only for the reconnects (a bare `wait` would also wait on the log tee).
-[ ${#PIDS[@]} -gt 0 ] && wait "${PIDS[@]}"
-ok=0
-for _ in $(seq 1 15); do
-    gw="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
-    if [ -n "$gw" ] && ping -c1 -W2 "$gw" >/dev/null 2>&1; then ok=1; break; fi
-    sleep 2
-done
-if [ "$ok" -eq 1 ]; then
-    say "connected, gateway $gw reachable"
+    exit 3
+fi
+
+measure
+SUMMARY="$(ssid_of "$IFACE"), gateway ${AVG:-?} ms avg / ${MAX:-?} ms max, ${LOSS:-?}% loss"
+if healthy; then
+    status "OK $NOW: $SUMMARY"
     exit 0
 fi
-say "no connection after reset (no gateway reachable)"
+status "POOR $NOW: $SUMMARY"
 exit 2
